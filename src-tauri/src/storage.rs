@@ -29,6 +29,10 @@ pub struct StorageState {
     settings_path: PathBuf,
     items_data: PersistedItems,
     settings: Settings,
+    /// Whether `settings` has moved since the last write. Window moves mutate it
+    /// constantly, and a launcher is hidden dozens of times a day; this is what
+    /// keeps a hide from rewriting the file when nothing changed.
+    settings_dirty: bool,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, Default)]
@@ -62,6 +66,8 @@ impl StorageState {
 
         let items_data = read_json::<PersistedItems>(&items_path)?.unwrap_or_default();
         let settings = read_json::<Settings>(&settings_path)?.unwrap_or_default();
+        let items_existed = items_path.exists();
+        let settings_existed = settings_path.exists();
 
         let mut storage = Self {
             default_data_dir,
@@ -72,9 +78,16 @@ impl StorageState {
             settings_path,
             items_data,
             settings,
+            settings_dirty: false,
         };
-        storage.normalize();
-        storage.persist_all()?;
+        let normalized = storage.normalize();
+
+        // First run has no files yet, and a hand-edited config may have needed
+        // repairing. Everything else is left alone: booting used to rewrite both
+        // documents every time, for nothing.
+        if normalized || !items_existed || !settings_existed {
+            storage.persist_all()?;
+        }
         Ok(storage)
     }
 
@@ -229,21 +242,25 @@ impl StorageState {
 
     pub fn set_launch_on_startup(&mut self, enabled: bool) -> Result<()> {
         self.settings.launch_on_startup = enabled;
+        self.settings_dirty = true;
         self.persist_settings()
     }
 
     pub fn set_hotkey(&mut self, hotkey: String) -> Result<()> {
         self.settings.hotkey = hotkey;
+        self.settings_dirty = true;
         self.persist_settings()
     }
 
     pub fn set_close_on_launch(&mut self, close_on_launch: bool) -> Result<()> {
         self.settings.close_on_launch = close_on_launch;
+        self.settings_dirty = true;
         self.persist_settings()
     }
 
     pub fn set_follow_cursor_monitor(&mut self, follow: bool) -> Result<()> {
         self.settings.follow_cursor_monitor = follow;
+        self.settings_dirty = true;
         self.persist_settings()
     }
 
@@ -251,21 +268,25 @@ impl StorageState {
     /// disk is the one the interface is actually running at.
     pub fn set_ui_scale(&mut self, scale: f64) -> Result<()> {
         self.settings.ui_scale = normalized_ui_scale(scale);
+        self.settings_dirty = true;
         self.persist_settings()
     }
 
     pub fn set_sidebar_collapsed(&mut self, collapsed: bool) -> Result<()> {
         self.settings.sidebar_collapsed = collapsed;
+        self.settings_dirty = true;
         self.persist_settings()
     }
 
     pub fn set_focus_search_key(&mut self, key: String) -> Result<()> {
         self.settings.focus_search_key = normalized_shortcut(&key, DEFAULT_FOCUS_SEARCH_KEY);
+        self.settings_dirty = true;
         self.persist_settings()
     }
 
     pub fn set_toggle_sidebar_key(&mut self, key: String) -> Result<()> {
         self.settings.toggle_sidebar_key = normalized_shortcut(&key, DEFAULT_TOGGLE_SIDEBAR_KEY);
+        self.settings_dirty = true;
         self.persist_settings()
     }
 
@@ -276,6 +297,7 @@ impl StorageState {
         }
 
         self.settings.display_mode = normalized;
+        self.settings_dirty = true;
         self.persist_settings()
     }
 
@@ -285,8 +307,15 @@ impl StorageState {
         height: u32,
         limits: &WindowSizeLimits,
     ) -> Result<()> {
-        self.settings.window_width = width.clamp(limits.min_width, limits.max_width);
-        self.settings.window_height = height.clamp(limits.min_height, limits.max_height);
+        let width = width.clamp(limits.min_width, limits.max_width);
+        let height = height.clamp(limits.min_height, limits.max_height);
+        if self.settings.window_width == width && self.settings.window_height == height {
+            return Ok(());
+        }
+
+        self.settings.window_width = width;
+        self.settings.window_height = height;
+        self.settings_dirty = true;
         self.persist_settings()
     }
 
@@ -295,11 +324,23 @@ impl StorageState {
     /// dragging produced dozens of full rewrites of `settings.json` on the main
     /// thread. `flush_settings` persists it once the window settles.
     pub fn set_window_position(&mut self, x: i32, y: i32) {
+        if self.settings.window_x == Some(x) && self.settings.window_y == Some(y) {
+            return;
+        }
+
         self.settings.window_x = Some(x);
         self.settings.window_y = Some(y);
+        self.settings_dirty = true;
     }
 
+    /// Writes the settings only if something actually moved since the last
+    /// write, so repeatedly showing and hiding the window does not turn into
+    /// one `fsync` per hide.
     pub fn flush_settings(&mut self) -> Result<()> {
+        if !self.settings_dirty {
+            return Ok(());
+        }
+
         self.persist_settings()
     }
 
@@ -815,33 +856,51 @@ impl StorageState {
         write_json(&self.items_path, &self.items_data)
     }
 
-    fn persist_settings(&self) -> Result<()> {
-        write_json(&self.settings_path, &self.settings)
-    }
-
-    fn persist_all(&self) -> Result<()> {
-        self.persist_items()?;
-        self.persist_settings()?;
+    fn persist_settings(&mut self) -> Result<()> {
+        write_json(&self.settings_path, &self.settings)?;
+        self.settings_dirty = false;
         Ok(())
     }
 
-    fn normalize(&mut self) {
+    fn persist_all(&mut self) -> Result<()> {
+        self.persist_items()?;
+        self.persist_settings()
+    }
+
+    /// Repairs whatever a hand-edited or older config can contain, and answers
+    /// whether anything moved — so the caller can skip a pointless write.
+    fn normalize(&mut self) -> bool {
+        let mut changed = false;
+
         if self.settings.display_mode != "grid" && self.settings.display_mode != "list" {
             self.settings.display_mode = "grid".to_string();
+            changed = true;
         }
 
         // A scale that would make the window unusable is not worth honouring:
         // the interface has no way back to a sane size from inside itself.
-        self.settings.ui_scale = normalized_ui_scale(self.settings.ui_scale);
+        let scale = normalized_ui_scale(self.settings.ui_scale);
+        if self.settings.ui_scale != scale {
+            self.settings.ui_scale = scale;
+            changed = true;
+        }
 
         // A shortcut that does not parse is one the window can never match, so
         // it would leave the user with a key that does nothing at all.
-        self.settings.focus_search_key =
+        let focus_key =
             normalized_shortcut(&self.settings.focus_search_key, DEFAULT_FOCUS_SEARCH_KEY);
-        self.settings.toggle_sidebar_key = normalized_shortcut(
+        if self.settings.focus_search_key != focus_key {
+            self.settings.focus_search_key = focus_key;
+            changed = true;
+        }
+        let toggle_key = normalized_shortcut(
             &self.settings.toggle_sidebar_key,
             DEFAULT_TOGGLE_SIDEBAR_KEY,
         );
+        if self.settings.toggle_sidebar_key != toggle_key {
+            self.settings.toggle_sidebar_key = toggle_key;
+            changed = true;
+        }
 
         // A group that names a parent that is gone, or that is sitting inside
         // one of its own descendants, is pulled back to the top level. Only a
@@ -860,8 +919,11 @@ impl StorageState {
             .map(|group| (group.id.clone(), group.parent_id.clone()))
             .collect();
         for group in &mut self.items_data.groups {
-            group.parent_id =
-                normalize_parent(&group.id, group.parent_id.clone(), &known, &parents);
+            let parent = normalize_parent(&group.id, group.parent_id.clone(), &known, &parents);
+            if group.parent_id != parent {
+                group.parent_id = parent;
+                changed = true;
+            }
         }
 
         // Siblings are numbered inside their own parent, so the column can be
@@ -874,7 +936,10 @@ impl StorageState {
         let mut next_order: HashMap<Option<String>, i32> = HashMap::new();
         for group in &mut self.items_data.groups {
             let order = next_order.entry(group.parent_id.clone()).or_insert(0);
-            group.sort_order = *order;
+            if group.sort_order != *order {
+                group.sort_order = *order;
+                changed = true;
+            }
             *order += 1;
         }
 
@@ -892,9 +957,14 @@ impl StorageState {
         for item in &mut self.items_data.items {
             let key = item.group_id.clone().unwrap_or_default();
             let sort_order = by_group.entry(key).or_insert(0);
-            item.sort_order = *sort_order;
+            if item.sort_order != *sort_order {
+                item.sort_order = *sort_order;
+                changed = true;
+            }
             *sort_order += 1;
         }
+
+        changed
     }
 
     fn sorted_items(&self) -> Vec<LaunchItem> {

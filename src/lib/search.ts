@@ -12,10 +12,10 @@ export interface SearchIndexEntry {
   pinyinInitialsCombined: string;
 }
 
+const SEARCH_NOISE = /[\s`~!@#$%^&*()+=\[\]{}|\\:;"'<>,.?/\-]+/g;
+
 export function normalizeSearchValue(value: string) {
-  return value
-    .toLowerCase()
-    .replace(/[\s`~!@#$%^&*()+=\[\]{}|\\:;"'<>,.?/\-]+/g, "");
+  return value.toLowerCase().replace(SEARCH_NOISE, "");
 }
 
 export function buildSearchIndexEntry(item: LaunchItem): SearchIndexEntry {
@@ -40,7 +40,7 @@ export function matchesSearch(entry: SearchIndexEntry, query: string) {
     return true;
   }
 
-  return calculateSearchScore(entry, null, normalizedQuery) > 0;
+  return calculateNormalizedSearchScore(entry, null, normalizedQuery) > 0;
 }
 
 /// Which band a result belongs to: what the user pinned, then what they have
@@ -88,7 +88,16 @@ export function calculateSearchScore(
   item: LaunchItem | null,
   query: string,
 ) {
-  const normalizedQuery = normalizeSearchValue(query);
+  return calculateNormalizedSearchScore(entry, item, normalizeSearchValue(query));
+}
+
+/// The same score, for callers that already normalized the query once for a
+/// whole list. Normalizing per item was the expensive half of a keystroke.
+export function calculateNormalizedSearchScore(
+  entry: SearchIndexEntry,
+  item: LaunchItem | null,
+  normalizedQuery: string,
+) {
   if (!normalizedQuery) {
     return 0;
   }

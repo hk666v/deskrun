@@ -21,92 +21,142 @@ pub fn get_bootstrap_data(
     bootstrap_data(&app, &storage)
 }
 
+/// Runs a storage or icon task on the blocking pool.
+///
+/// Every mutation rewrites the whole `items.json` and fsyncs it, and icon work
+/// encodes PNGs; left synchronous, that work ran on the main thread and stalled
+/// the window (and every queued hotkey or tray callback) while it happened.
+async fn blocking<T, F>(task: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, String> + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(task)
+        .await
+        .map_err(|error| format!("background task failed: {error}"))?
+}
+
 #[tauri::command]
-pub fn create_item(
+pub async fn create_item(
     state: State<'_, SharedState>,
     payload: CreateItemPayload,
 ) -> Result<LaunchItem, String> {
-    let mut storage = state.lock()?;
-    storage
-        .create_item(payload)
-        .map_err(|error| error.to_string())
+    let shared = state.inner().clone();
+    blocking(move || {
+        let mut storage = shared.lock()?;
+        storage
+            .create_item(payload)
+            .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn update_item(
+pub async fn update_item(
     state: State<'_, SharedState>,
     payload: UpdateItemPayload,
 ) -> Result<LaunchItem, String> {
-    let mut storage = state.lock()?;
-    storage
-        .update_item(payload)
-        .map_err(|error| error.to_string())
+    let shared = state.inner().clone();
+    blocking(move || {
+        let mut storage = shared.lock()?;
+        storage
+            .update_item(payload)
+            .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn delete_item(state: State<'_, SharedState>, item_id: String) -> Result<(), String> {
-    let mut storage = state.lock()?;
-    storage
-        .delete_item(&item_id)
-        .map_err(|error| error.to_string())
+pub async fn delete_item(state: State<'_, SharedState>, item_id: String) -> Result<(), String> {
+    let shared = state.inner().clone();
+    blocking(move || {
+        let mut storage = shared.lock()?;
+        storage
+            .delete_item(&item_id)
+            .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn reorder_items(
+pub async fn reorder_items(
     state: State<'_, SharedState>,
     item_ids: Vec<String>,
 ) -> Result<Vec<LaunchItem>, String> {
-    let mut storage = state.lock()?;
-    storage
-        .reorder_items(item_ids)
-        .map_err(|error| error.to_string())
+    let shared = state.inner().clone();
+    blocking(move || {
+        let mut storage = shared.lock()?;
+        storage
+            .reorder_items(item_ids)
+            .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn create_group(
+pub async fn create_group(
     state: State<'_, SharedState>,
     name: String,
     parent_id: Option<String>,
 ) -> Result<Group, String> {
-    let mut storage = state.lock()?;
-    storage
-        .create_group(name, parent_id)
-        .map_err(|error| error.to_string())
+    let shared = state.inner().clone();
+    blocking(move || {
+        let mut storage = shared.lock()?;
+        storage
+            .create_group(name, parent_id)
+            .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn rename_group(
+pub async fn rename_group(
     state: State<'_, SharedState>,
     group_id: String,
     name: String,
 ) -> Result<Vec<Group>, String> {
-    let mut storage = state.lock()?;
-    storage
-        .rename_group(&group_id, name)
-        .map_err(|error| error.to_string())
+    let shared = state.inner().clone();
+    blocking(move || {
+        let mut storage = shared.lock()?;
+        storage
+            .rename_group(&group_id, name)
+            .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn delete_group(state: State<'_, SharedState>, group_id: String) -> Result<Vec<Group>, String> {
-    let mut storage = state.lock()?;
-    storage
-        .delete_group(&group_id)
-        .map_err(|error| error.to_string())
+pub async fn delete_group(
+    state: State<'_, SharedState>,
+    group_id: String,
+) -> Result<Vec<Group>, String> {
+    let shared = state.inner().clone();
+    blocking(move || {
+        let mut storage = shared.lock()?;
+        storage
+            .delete_group(&group_id)
+            .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 /// Moves a group inside another one, or back to the top level, at a chosen place
 /// among its new siblings.
 #[tauri::command]
-pub fn move_group(
+pub async fn move_group(
     state: State<'_, SharedState>,
     group_id: String,
     parent_id: Option<String>,
     before_id: Option<String>,
 ) -> Result<Vec<Group>, String> {
-    let mut storage = state.lock()?;
-    storage
-        .move_group(&group_id, parent_id, before_id)
-        .map_err(|error| error.to_string())
+    let shared = state.inner().clone();
+    blocking(move || {
+        let mut storage = shared.lock()?;
+        storage
+            .move_group(&group_id, parent_id, before_id)
+            .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -167,23 +217,25 @@ pub async fn import_discovery_candidates(
 }
 
 #[tauri::command]
-pub fn launch_item(
+pub async fn launch_item(
     app: AppHandle,
     state: State<'_, SharedState>,
     item_id: String,
 ) -> Result<LaunchItem, String> {
-    run_item(&app, &state, &item_id, false)
+    let shared = state.inner().clone();
+    blocking(move || run_item(&app, &shared, &item_id, false)).await
 }
 
 /// Launches an item elevated for this one run, whatever the item's own setting
 /// says. Windows will show the UAC prompt.
 #[tauri::command]
-pub fn launch_item_as_admin(
+pub async fn launch_item_as_admin(
     app: AppHandle,
     state: State<'_, SharedState>,
     item_id: String,
 ) -> Result<LaunchItem, String> {
-    run_item(&app, &state, &item_id, true)
+    let shared = state.inner().clone();
+    blocking(move || run_item(&app, &shared, &item_id, true)).await
 }
 
 /// Whether an item's target is gone from disk. Asked after a launch has already
@@ -201,7 +253,7 @@ pub fn item_target_gone(state: State<'_, SharedState>, item_id: String) -> Resul
 
 fn run_item(
     app: &AppHandle,
-    state: &State<'_, SharedState>,
+    state: &SharedState,
     item_id: &str,
     force_admin: bool,
 ) -> Result<LaunchItem, String> {
@@ -230,26 +282,34 @@ fn run_item(
 }
 
 #[tauri::command]
-pub fn duplicate_item(
+pub async fn duplicate_item(
     state: State<'_, SharedState>,
     item_id: String,
 ) -> Result<LaunchItem, String> {
-    let mut storage = state.lock()?;
-    storage
-        .duplicate_item(&item_id)
-        .map_err(|error| format!("{error:#}"))
+    let shared = state.inner().clone();
+    blocking(move || {
+        let mut storage = shared.lock()?;
+        storage
+            .duplicate_item(&item_id)
+            .map_err(|error| format!("{error:#}"))
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn toggle_favorite(
+pub async fn toggle_favorite(
     state: State<'_, SharedState>,
     item_id: String,
     favorite: bool,
 ) -> Result<LaunchItem, String> {
-    let mut storage = state.lock()?;
-    storage
-        .toggle_favorite(&item_id, favorite)
-        .map_err(|error| error.to_string())
+    let shared = state.inner().clone();
+    blocking(move || {
+        let mut storage = shared.lock()?;
+        storage
+            .toggle_favorite(&item_id, favorite)
+            .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -257,7 +317,7 @@ pub fn set_hotkey(
     app: AppHandle,
     state: State<'_, SharedState>,
     hotkey: String,
-) -> Result<BootstrapData, String> {
+) -> Result<Settings, String> {
     // Register before persisting. If the new combination is refused, the old one
     // is still live and settings.json still records it, so the launcher stays
     // reachable and a restart is not required to recover.
@@ -272,7 +332,7 @@ pub fn set_hotkey(
     storage
         .set_hotkey(hotkey)
         .map_err(|error| format!("{error:#}"))?;
-    bootstrap_data(&app, &storage)
+    Ok(storage.settings().clone())
 }
 
 #[tauri::command]
@@ -280,36 +340,34 @@ pub fn set_launch_on_startup(
     app: AppHandle,
     state: State<'_, SharedState>,
     enabled: bool,
-) -> Result<BootstrapData, String> {
+) -> Result<Settings, String> {
     let mut storage = state.lock()?;
     apply_launch_on_startup(&app, &mut storage, enabled)?;
-    bootstrap_data(&app, &storage)
+    Ok(storage.settings().clone())
 }
 
 #[tauri::command]
 pub fn set_close_on_launch(
-    app: AppHandle,
     state: State<'_, SharedState>,
     close_on_launch: bool,
-) -> Result<BootstrapData, String> {
+) -> Result<Settings, String> {
     let mut storage = state.lock()?;
     storage
         .set_close_on_launch(close_on_launch)
         .map_err(|error| format!("{error:#}"))?;
-    bootstrap_data(&app, &storage)
+    Ok(storage.settings().clone())
 }
 
 #[tauri::command]
 pub fn set_follow_cursor_monitor(
-    app: AppHandle,
     state: State<'_, SharedState>,
     follow: bool,
-) -> Result<BootstrapData, String> {
+) -> Result<Settings, String> {
     let mut storage = state.lock()?;
     storage
         .set_follow_cursor_monitor(follow)
         .map_err(|error| format!("{error:#}"))?;
-    bootstrap_data(&app, &storage)
+    Ok(storage.settings().clone())
 }
 
 #[tauri::command]
@@ -317,7 +375,7 @@ pub fn set_ui_scale(
     app: AppHandle,
     state: State<'_, SharedState>,
     scale: f64,
-) -> Result<BootstrapData, String> {
+) -> Result<Settings, String> {
     let normalized = normalized_ui_scale(scale);
 
     // The zoom is the fallible half, so it goes first: a window that refuses it
@@ -328,59 +386,55 @@ pub fn set_ui_scale(
     storage
         .set_ui_scale(normalized)
         .map_err(|error| format!("{error:#}"))?;
-    bootstrap_data(&app, &storage)
+    Ok(storage.settings().clone())
 }
 
 #[tauri::command]
 pub fn set_sidebar_collapsed(
-    app: AppHandle,
     state: State<'_, SharedState>,
     collapsed: bool,
-) -> Result<BootstrapData, String> {
+) -> Result<Settings, String> {
     let mut storage = state.lock()?;
     storage
         .set_sidebar_collapsed(collapsed)
         .map_err(|error| format!("{error:#}"))?;
-    bootstrap_data(&app, &storage)
+    Ok(storage.settings().clone())
 }
 
 #[tauri::command]
 pub fn set_focus_search_key(
-    app: AppHandle,
     state: State<'_, SharedState>,
     value: String,
-) -> Result<BootstrapData, String> {
+) -> Result<Settings, String> {
     let mut storage = state.lock()?;
     storage
         .set_focus_search_key(value)
         .map_err(|error| format!("{error:#}"))?;
-    bootstrap_data(&app, &storage)
+    Ok(storage.settings().clone())
 }
 
 #[tauri::command]
 pub fn set_toggle_sidebar_key(
-    app: AppHandle,
     state: State<'_, SharedState>,
     value: String,
-) -> Result<BootstrapData, String> {
+) -> Result<Settings, String> {
     let mut storage = state.lock()?;
     storage
         .set_toggle_sidebar_key(value)
         .map_err(|error| format!("{error:#}"))?;
-    bootstrap_data(&app, &storage)
+    Ok(storage.settings().clone())
 }
 
 #[tauri::command]
 pub fn set_display_mode(
-    app: AppHandle,
     state: State<'_, SharedState>,
     display_mode: String,
-) -> Result<BootstrapData, String> {
+) -> Result<Settings, String> {
     let mut storage = state.lock()?;
     storage
         .set_display_mode(display_mode)
         .map_err(|error| error.to_string())?;
-    bootstrap_data(&app, &storage)
+    Ok(storage.settings().clone())
 }
 
 /// Records the size the user dragged the window to. Returns only the settings,
@@ -494,30 +548,34 @@ pub fn hide_main_window(app: AppHandle) -> Result<(), String> {
 /// resolve to somewhere inside it are served, so a crafted `iconPath` cannot
 /// read arbitrary files off disk.
 #[tauri::command]
-pub fn read_icon(state: State<'_, SharedState>, icon_path: String) -> Result<String, String> {
-    use base64::Engine as _;
+pub async fn read_icon(state: State<'_, SharedState>, icon_path: String) -> Result<String, String> {
+    let shared = state.inner().clone();
+    blocking(move || {
+        use base64::Engine as _;
 
-    let icons_dir = {
-        let storage = state.lock()?;
-        storage.icons_dir.clone()
-    };
+        let icons_dir = {
+            let storage = shared.lock()?;
+            storage.icons_dir.clone()
+        };
 
-    let canonical_root = icons_dir
-        .canonicalize()
-        .map_err(|error| format!("{error:#}"))?;
-    let canonical_icon = std::path::PathBuf::from(&icon_path)
-        .canonicalize()
-        .map_err(|error| format!("{error:#}"))?;
+        let canonical_root = icons_dir
+            .canonicalize()
+            .map_err(|error| format!("{error:#}"))?;
+        let canonical_icon = std::path::PathBuf::from(&icon_path)
+            .canonicalize()
+            .map_err(|error| format!("{error:#}"))?;
 
-    if !canonical_icon.starts_with(&canonical_root) {
-        return Err("icon path is outside the icon cache".to_string());
-    }
+        if !canonical_icon.starts_with(&canonical_root) {
+            return Err("icon path is outside the icon cache".to_string());
+        }
 
-    let bytes = std::fs::read(&canonical_icon).map_err(|error| format!("{error:#}"))?;
-    Ok(format!(
-        "data:image/png;base64,{}",
-        base64::engine::general_purpose::STANDARD.encode(bytes)
-    ))
+        let bytes = std::fs::read(&canonical_icon).map_err(|error| format!("{error:#}"))?;
+        Ok(format!(
+            "data:image/png;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(bytes)
+        ))
+    })
+    .await
 }
 
 pub fn apply_launch_on_startup(

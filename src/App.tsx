@@ -60,9 +60,10 @@ import { matchesShortcut } from "./lib/shortcuts";
 import { revealItemLocation } from "./lib/location";
 import {
   buildSearchIndexEntry,
-  calculateSearchScore,
-  matchesSearch,
+  calculateNormalizedSearchScore,
+  normalizeSearchValue,
   rankSearchResults,
+  type SearchIndexEntry,
 } from "./lib/search";
 import type {
   ConfigDirectoryInfo,
@@ -210,12 +211,33 @@ function App() {
   let feedbackTimer: number | undefined;
   let summonTimer: number | undefined;
 
-  const searchIndex = createMemo(() =>
-    items().map((item) => ({
-      item,
-      search: buildSearchIndexEntry(item),
-    })),
-  );
+  /// Pinyin conversion is the expensive part of indexing, and most item changes
+  /// — a launch, a pin — replace one object while the rest are untouched. The
+  /// cache keeps each entry keyed by the fields it was built from, so a new list
+  /// only pays for what actually changed.
+  const searchIndexCache = new Map<string, { source: string; entry: SearchIndexEntry }>();
+
+  const searchIndex = createMemo(() => {
+    const current = items();
+    const present = new Set(current.map((item) => item.id));
+    for (const id of searchIndexCache.keys()) {
+      if (!present.has(id)) {
+        searchIndexCache.delete(id);
+      }
+    }
+
+    return current.map((item) => {
+      const source = `${item.name}\u0000${item.note ?? ""}`;
+      const cached = searchIndexCache.get(item.id);
+      if (cached?.source === source) {
+        return { item, search: cached.entry };
+      }
+
+      const entry = buildSearchIndexEntry(item);
+      searchIndexCache.set(item.id, { source, entry });
+      return { item, search: entry };
+    });
+  });
 
   const defaultItemSort = (left: LaunchItem, right: LaunchItem, view: string | null) => {
     if (view === RECENT_VIEW_ID) {
@@ -245,6 +267,8 @@ function App() {
     // item in" is exactly what the user is asking, so the filter only applies
     // then. Discovery keeps its own panel either way.
     const browsing = term.length === 0;
+    // Normalized once for the whole list instead of once per item per field.
+    const normalizedTerm = browsing ? "" : normalizeSearchValue(term);
 
     const entries = searchIndex()
       .filter(({ item }) => {
@@ -265,10 +289,13 @@ function App() {
       })
       .map(({ item, search }) => ({
         item,
-        score: browsing ? 0 : calculateSearchScore(search, item, term),
-        matches: matchesSearch(search, term),
+        score: browsing
+          ? 0
+          : calculateNormalizedSearchScore(search, item, normalizedTerm),
       }))
-      .filter(({ matches }) => matches);
+      // One scoring pass decides both the score and whether the row shows: a
+      // match is exactly a score above zero.
+      .filter(({ score }) => browsing || score > 0);
 
     if (browsing) {
       return entries
@@ -400,8 +427,9 @@ function App() {
     syncSelection(data.items);
   };
 
-  /// Every settings command answers with the full bootstrap payload, but only
-  /// these fields can have changed.
+  /// `set_config_directory` answers with the full bootstrap payload because the
+  /// data folder itself changed. Every other settings command returns only the
+  /// settings, which is all it can have touched.
   const applySettingsResponse = (data: Awaited<ReturnType<typeof getBootstrapData>>) => {
     setSettings(data.settings);
     setConfigDirectoryInfo(data.configDirectory);
@@ -515,7 +543,7 @@ function App() {
   /// and putting the column back every time would make the setting useless.
   const toggleSidebar = () =>
     run(async () => {
-      applySettingsResponse(await setSidebarCollapsed(!settings().sidebarCollapsed));
+      setSettings(await setSidebarCollapsed(!settings().sidebarCollapsed));
     }, "Could not change the sidebar");
 
   /// Runs an action that opens a native window or hands a folder to the shell.
@@ -1682,35 +1710,35 @@ function App() {
         onClose={() => setSettingsOpen(false)}
         onSetHotkey={(value) =>
           run(async () => {
-            applySettingsResponse(await setHotkey(value));
+            setSettings(await setHotkey(value));
             notify("Hotkey updated");
           }, "Could not register that hotkey")
         }
         onSetFocusSearchKey={(value) =>
           run(async () => {
-            applySettingsResponse(await setFocusSearchKey(value));
+            setSettings(await setFocusSearchKey(value));
           }, "Could not change that shortcut")
         }
         onSetToggleSidebarKey={(value) =>
           run(async () => {
-            applySettingsResponse(await setToggleSidebarKey(value));
+            setSettings(await setToggleSidebarKey(value));
           }, "Could not change that shortcut")
         }
         onToggleStartup={(value) =>
           run(async () => {
-            applySettingsResponse(await setLaunchOnStartup(value));
+            setSettings(await setLaunchOnStartup(value));
             notify(value ? "Launch at login enabled" : "Launch at login disabled");
           }, "Could not change the login item")
         }
         onToggleCloseOnLaunch={(value) =>
           run(async () => {
-            applySettingsResponse(await setCloseOnLaunch(value));
+            setSettings(await setCloseOnLaunch(value));
             notify(value ? "Hide after launch enabled" : "Hide after launch disabled");
           }, "Could not change that setting")
         }
         onToggleFollowCursor={(value) =>
           run(async () => {
-            applySettingsResponse(await setFollowCursorMonitor(value));
+            setSettings(await setFollowCursorMonitor(value));
             notify(
               value
                 ? "Opening on the monitor with the pointer"
@@ -1720,13 +1748,13 @@ function App() {
         }
         onSetDisplayMode={(value) =>
           run(async () => {
-            applySettingsResponse(await setDisplayMode(value));
+            setSettings(await setDisplayMode(value));
             notify(value === "list" ? "List view enabled" : "Grid view enabled");
           }, "Could not switch the view")
         }
         onSetUiScale={(value) =>
           run(async () => {
-            applySettingsResponse(await setUiScale(value));
+            setSettings(await setUiScale(value));
             notify(`Interface at ${Math.round(value * 100)}%`);
           }, "Could not change the interface size")
         }

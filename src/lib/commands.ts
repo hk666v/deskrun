@@ -89,41 +89,41 @@ export function importDiscoveryCandidates(candidates: Array<Pick<DiscoveryCandid
 }
 
 export function setHotkey(hotkey: string) {
-  return invoke<BootstrapData>("set_hotkey", { hotkey });
+  return invoke<Settings>("set_hotkey", { hotkey });
 }
 
 export function setLaunchOnStartup(enabled: boolean) {
-  return invoke<BootstrapData>("set_launch_on_startup", { enabled });
+  return invoke<Settings>("set_launch_on_startup", { enabled });
 }
 
 export function setCloseOnLaunch(closeOnLaunch: boolean) {
-  return invoke<BootstrapData>("set_close_on_launch", { closeOnLaunch });
+  return invoke<Settings>("set_close_on_launch", { closeOnLaunch });
 }
 
 export function setFollowCursorMonitor(follow: boolean) {
-  return invoke<BootstrapData>("set_follow_cursor_monitor", { follow });
+  return invoke<Settings>("set_follow_cursor_monitor", { follow });
 }
 
 export function setUiScale(scale: number) {
-  return invoke<BootstrapData>("set_ui_scale", { scale });
+  return invoke<Settings>("set_ui_scale", { scale });
 }
 
 export function setSidebarCollapsed(collapsed: boolean) {
-  return invoke<BootstrapData>("set_sidebar_collapsed", { collapsed });
+  return invoke<Settings>("set_sidebar_collapsed", { collapsed });
 }
 
 /// The key that returns the caret to the search field, written as "Ctrl+S".
 export function setFocusSearchKey(value: string) {
-  return invoke<BootstrapData>("set_focus_search_key", { value });
+  return invoke<Settings>("set_focus_search_key", { value });
 }
 
 /// The key that shows or hides the group column, written as "Ctrl+O".
 export function setToggleSidebarKey(value: string) {
-  return invoke<BootstrapData>("set_toggle_sidebar_key", { value });
+  return invoke<Settings>("set_toggle_sidebar_key", { value });
 }
 
 export function setDisplayMode(displayMode: "grid" | "list") {
-  return invoke<BootstrapData>("set_display_mode", { displayMode });
+  return invoke<Settings>("set_display_mode", { displayMode });
 }
 
 export function syncWindowSize(width: number, height: number) {

@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { rankSearchResults, searchBand } from "./search";
+import {
+  buildSearchIndexEntry,
+  calculateNormalizedSearchScore,
+  calculateSearchScore,
+  normalizeSearchValue,
+  rankSearchResults,
+  searchBand,
+} from "./search";
 import type { LaunchItem } from "../types";
 
 function item(name: string, overrides: Partial<LaunchItem> = {}): LaunchItem {
@@ -36,6 +43,19 @@ describe("searchBand", () => {
     expect(searchBand(item("run", { launchCount: 2 }))).toBe(1);
     expect(searchBand(item("run once", { lastLaunchedAt: "2026-01-02T00:00:00Z" }))).toBe(1);
     expect(searchBand(item("never"))).toBe(2);
+  });
+});
+
+describe("calculateNormalizedSearchScore", () => {
+  it("scores a pre-normalized query exactly like the raw one", () => {
+    const entry = buildSearchIndexEntry(item("Visual Studio Code"));
+
+    expect(calculateNormalizedSearchScore(entry, null, normalizeSearchValue(" Visual Studio "))).toBe(
+      calculateSearchScore(entry, null, " Visual Studio "),
+    );
+    expect(
+      calculateNormalizedSearchScore(entry, null, normalizeSearchValue("firefox")),
+    ).toBe(0);
   });
 });
 
