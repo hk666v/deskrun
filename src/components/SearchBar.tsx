@@ -44,13 +44,13 @@ export function SearchBar(props: SearchBarProps) {
         {props.shortcut}
       </div>
 
-      <div class="flex shrink-0 items-center gap-1">
+      <div class="flex shrink-0 items-center gap-1.5">
         <ActionButton onClick={props.onAddApp}>{t("search.addApp")}</ActionButton>
         <ActionButton onClick={props.onAddFolder}>{t("search.addFolder")}</ActionButton>
         <ActionButton onClick={props.onAddUrl}>{t("search.addUrl")}</ActionButton>
         <ActionButton onClick={props.onAddCommand}>{t("search.addCommand")}</ActionButton>
 
-        <div class="mx-1 h-4 w-px bg-line" />
+        <div class="mx-2 h-4 w-px bg-line" />
 
         <ActionButton onClick={props.onOpenSettings}>{t("search.settings")}</ActionButton>
       </div>
@@ -68,7 +68,7 @@ function ActionButton(props: ActionButtonProps) {
     <button
       type="button"
       onClick={props.onClick}
-      class="rounded-sharp px-2 py-1 text-label text-fg-muted transition-colors duration-100 hover:bg-fill hover:text-fg"
+      class="rounded-sharp px-2.5 py-1 text-label text-fg-muted transition-colors duration-100 hover:bg-fill hover:text-fg"
     >
       {props.children}
     </button>

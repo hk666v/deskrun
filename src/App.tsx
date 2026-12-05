@@ -880,7 +880,7 @@ function App() {
           {/* The wordmark and the field under it are one block, so the space
               between them is theirs to set. Left to the column's uniform gap the
               title floated with a hole under it. */}
-          <div class="flex shrink-0 flex-col gap-2">
+          <div class="flex shrink-0 flex-col gap-3">
             <div class="flex h-6 items-center justify-between select-none">
               {/* Bottom-aligned rather than centred: the badge belongs on the
                   wordmark's line, not floating in the middle of the band. */}

@@ -254,7 +254,7 @@ export function ItemCard(props: ItemCardProps) {
           onDrop={props.onDrop}
           data-item-id={props.item.id}
           aria-haspopup="menu"
-          class={`group relative grid min-h-[124px] w-full min-w-0 grid-rows-[auto_minmax(0,1fr)] gap-3 overflow-hidden rounded-sharp border bg-raised px-3 py-3 text-left surface-transition hover:-translate-y-0.5 ${
+          class={`group relative grid min-h-[124px] w-full min-w-0 grid-rows-[auto_minmax(0,1fr)] gap-3 overflow-hidden rounded-sharp border bg-raised px-3.5 py-4 text-left surface-transition hover:-translate-y-0.5 ${
             props.active
               ? props.live
                 ? "border-signal-line shadow-select hover:bg-raised-hover"
@@ -314,7 +314,7 @@ export function ItemCard(props: ItemCardProps) {
         onDrop={props.onDrop}
         data-item-id={props.item.id}
         aria-haspopup="menu"
-        class={`group relative grid w-full min-w-0 grid-cols-[36px_minmax(0,1fr)_72px] items-stretch gap-3 row-rule border-b px-2 py-2 text-left surface-transition last:border-b-0 ${
+        class={`group relative grid w-full min-w-0 grid-cols-[36px_minmax(0,1fr)_72px] items-stretch gap-3 row-rule border-b px-3 py-3 text-left surface-transition last:border-b-0 ${
           hasNote() ? "min-h-[72px]" : "min-h-[56px]"
         } ${props.active ? "bg-fill-strong" : "hover:bg-fill"} ${stateClass()}`}
         style={{ "--row-delay": rowDelay() }}

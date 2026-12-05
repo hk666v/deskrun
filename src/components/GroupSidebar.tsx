@@ -433,7 +433,7 @@ export function GroupSidebar(props: GroupSidebarProps) {
       aria-label={t("group.viewsAndGroups")}
       // Above the shell's drag strip, which reaches across the top of the window
       // and would otherwise swallow the first row's clicks.
-      class="relative z-chrome flex w-[168px] shrink-0 flex-col rounded-panel border border-line bg-surface p-2"
+      class="relative z-chrome flex w-[168px] shrink-0 flex-col rounded-panel bg-sunken p-2"
     >
       <For each={SYSTEM_VIEWS}>{(view) => systemRow(view.id, view.label)}</For>
 
