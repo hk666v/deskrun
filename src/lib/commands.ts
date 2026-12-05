@@ -150,6 +150,8 @@ export function hideMainWindow() {
   return invoke<void>("hide_main_window");
 }
 
-export function readIcon(iconPath: string) {
-  return invoke<string>("read_icon", { iconPath });
+/// Reads several cached icons in one round trip. Each entry is the path that
+/// was asked for and its `data:` URL, or null when that file was unusable.
+export function readIcons(iconPaths: string[]) {
+  return invoke<Array<[string, string | null]>>("read_icons", { iconPaths });
 }

@@ -121,7 +121,7 @@ fn run_app() -> Result<()> {
             commands::import_config,
             commands::open_config_directory,
             commands::hide_main_window,
-            commands::read_icon,
+            commands::read_icons,
         ])
         .run(tauri::generate_context!())?;
 

@@ -46,6 +46,61 @@ export function subtreeIds(groups: Group[], groupId: string): string[] {
   return [groupId, ...descendantIds(groups, groupId)];
 }
 
+/// How many items each group shows, counting the groups filed inside it.
+///
+/// `directCounts` holds the items filed in each group itself. Building the
+/// children map once and summing bottom-up is O(groups + items); asking
+/// `subtreeIds` per group and filtering every item was O(groups × items).
+export function subtreeSums(
+  groups: Group[],
+  directCounts: Map<string, number>,
+): Map<string, number> {
+  const children = new Map<string, string[]>();
+  for (const group of groups) {
+    const parentId = group.parentId ?? null;
+    if (parentId === null) {
+      continue;
+    }
+    const siblings = children.get(parentId);
+    if (siblings) {
+      siblings.push(group.id);
+    } else {
+      children.set(parentId, [group.id]);
+    }
+  }
+
+  const sums = new Map<string, number>();
+  const visiting = new Set<string>();
+
+  const total = (groupId: string): number => {
+    const known = sums.get(groupId);
+    if (known !== undefined) {
+      return known;
+    }
+    // The backend keeps the tree acyclic, but a cycle here would recurse
+    // forever; the guard makes it terminate with a sane number instead.
+    if (visiting.has(groupId)) {
+      return 0;
+    }
+    visiting.add(groupId);
+
+    let sum = directCounts.get(groupId) ?? 0;
+    for (const childId of children.get(groupId) ?? []) {
+      sum += total(childId);
+    }
+
+    visiting.delete(groupId);
+    sums.set(groupId, sum);
+    return sum;
+  };
+
+  for (const group of groups) {
+    total(group.id);
+  }
+
+  return sums;
+}
+
 /// Where a group sits, from the top down: "代理 / 命令行工具".
 ///
 /// A chip on an item has to say which group the item is in, and a nested group's

@@ -5,6 +5,7 @@ import {
   flattenGroups,
   groupPathLabel,
   subtreeIds,
+  subtreeSums,
 } from "./group-tree";
 import type { Group } from "../types";
 
@@ -54,6 +55,37 @@ describe("descendantIds", () => {
 describe("subtreeIds", () => {
   it("is the group and everything under it", () => {
     expect(subtreeIds(tree, "a")).toEqual(["a", "a1", "a1x", "a2"]);
+  });
+});
+
+describe("subtreeSums", () => {
+  it("adds a group's own items to everything filed under it", () => {
+    const direct = new Map([
+      ["a", 2],
+      ["a1", 3],
+      ["a1x", 1],
+      ["a2", 4],
+      ["b", 5],
+    ]);
+    const sums = subtreeSums(tree, direct);
+
+    expect(sums.get("a1x")).toBe(1);
+    expect(sums.get("a1")).toBe(4);
+    expect(sums.get("a2")).toBe(4);
+    expect(sums.get("a")).toBe(10);
+    expect(sums.get("b")).toBe(5);
+  });
+
+  it("treats a group with no items as zero", () => {
+    expect(subtreeSums(tree, new Map()).get("a")).toBe(0);
+  });
+
+  it("terminates on a loop instead of recursing forever", () => {
+    const looped: Group[] = [group("x", "y"), group("y", "x")];
+    const sums = subtreeSums(looped, new Map([["x", 1]]));
+
+    expect(sums.get("x")).toBeGreaterThanOrEqual(1);
+    expect(sums.get("y")).toBeGreaterThanOrEqual(0);
   });
 });
 

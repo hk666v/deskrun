@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_autostart::ManagerExt as AutostartExt;
 use tauri_plugin_opener::OpenerExt;
@@ -455,43 +457,85 @@ pub fn sync_window_size(
     Ok(storage.settings().clone())
 }
 
+/// Moves the config to another folder. The copy runs without the storage lock,
+/// which is what used to freeze the window for the length of an icon folder.
 #[tauri::command]
-pub fn set_config_directory(
+pub async fn set_config_directory(
     app: AppHandle,
     state: State<'_, SharedState>,
     path: Option<String>,
 ) -> Result<BootstrapData, String> {
-    let mut storage = state.lock()?;
-    let next = storage
-        .relocate(&app, path.as_deref())
-        .map_err(|error| error.to_string())?;
-    *storage = next;
+    let shared = state.inner().clone();
+    let reload_app = app.clone();
+
+    blocking(move || {
+        let plan = {
+            let storage = shared.lock()?;
+            storage
+                .plan_relocation(path.as_deref())
+                .map_err(|error| error.to_string())?
+        };
+        if let Some(plan) = plan {
+            plan.execute().map_err(|error| error.to_string())?;
+        }
+
+        // Re-read from wherever the data now lives; the lock is only held for
+        // this last, small step.
+        let next =
+            crate::storage::StorageState::load(&reload_app).map_err(|error| error.to_string())?;
+        let mut storage = shared.lock()?;
+        *storage = next;
+        Ok::<(), String>(())
+    })
+    .await?;
+
+    let storage = state.lock()?;
     bootstrap_data(&app, &storage)
 }
 
 #[tauri::command]
-pub fn export_config(
+pub async fn export_config(
     state: State<'_, SharedState>,
     destination_dir: String,
 ) -> Result<String, String> {
-    let storage = state.lock()?;
-    storage
-        .export_to_directory(&destination_dir)
-        .map(|path| path.to_string_lossy().to_string())
-        .map_err(|error| error.to_string())
+    // Snapshot under the lock, copy outside it.
+    let snapshot = {
+        let storage = state.lock()?;
+        storage.export_snapshot()
+    };
+
+    blocking(move || {
+        snapshot
+            .write_to(&destination_dir)
+            .map(|path| path.to_string_lossy().to_string())
+            .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn import_config(
+pub async fn import_config(
     app: AppHandle,
     state: State<'_, SharedState>,
     source_dir: String,
 ) -> Result<BootstrapData, String> {
+    // Reading the import and copying its icons touches nothing live, so it runs
+    // without the lock and off the main thread.
+    let shared = state.inner().clone();
+    let prepared = blocking(move || {
+        let data_dir = {
+            let storage = shared.lock()?;
+            storage.current_data_dir().to_path_buf()
+        };
+        crate::storage::prepare_import(&data_dir, &source_dir).map_err(|error| format!("{error:#}"))
+    })
+    .await?;
+
     let (previous_hotkey, imported_settings) = {
         let mut storage = state.lock()?;
         let previous = storage.settings().hotkey.clone();
         storage
-            .import_from_directory(&source_dir)
+            .apply_import(prepared)
             .map_err(|error| format!("{error:#}"))?;
         (previous, storage.settings().clone())
     };
@@ -540,19 +584,23 @@ pub fn hide_main_window(app: AppHandle) -> Result<(), String> {
     hotkey::hide_main_window(&app).map_err(|error| format!("{error:#}"))
 }
 
-/// Returns a cached icon as a `data:` URL.
+/// Returns cached icons as `data:` URLs, in one round trip.
 ///
-/// The asset protocol is not enabled in this build, so `convertFileSrc` handed
-/// the webview URLs it could not load and every icon fell back to a text label.
-/// Going through a command also keeps the icon folder private: only files that
-/// resolve to somewhere inside it are served, so a crafted `iconPath` cannot
-/// read arbitrary files off disk.
+/// A grid asks for a dozen icons at once, and one command per icon serialized
+/// those requests on the IPC channel. The asset protocol is not enabled in this
+/// build, so `convertFileSrc` handed the webview URLs it could not load and
+/// every icon fell back to a text label. Going through a command keeps the icon
+/// folder private: only files that resolve inside it are served.
+///
+/// A path that is missing or outside the folder comes back as `None` rather
+/// than failing the whole batch.
 #[tauri::command]
-pub async fn read_icon(state: State<'_, SharedState>, icon_path: String) -> Result<String, String> {
+pub async fn read_icons(
+    state: State<'_, SharedState>,
+    icon_paths: Vec<String>,
+) -> Result<Vec<(String, Option<String>)>, String> {
     let shared = state.inner().clone();
     blocking(move || {
-        use base64::Engine as _;
-
         let icons_dir = {
             let storage = shared.lock()?;
             storage.icons_dir.clone()
@@ -561,21 +609,36 @@ pub async fn read_icon(state: State<'_, SharedState>, icon_path: String) -> Resu
         let canonical_root = icons_dir
             .canonicalize()
             .map_err(|error| format!("{error:#}"))?;
-        let canonical_icon = std::path::PathBuf::from(&icon_path)
-            .canonicalize()
-            .map_err(|error| format!("{error:#}"))?;
 
-        if !canonical_icon.starts_with(&canonical_root) {
-            return Err("icon path is outside the icon cache".to_string());
-        }
+        let icons: Vec<(String, Option<String>)> = icon_paths
+            .into_iter()
+            .map(|icon_path| {
+                let data_url = read_icon_data_url(&canonical_root, &icon_path).ok();
+                (icon_path, data_url)
+            })
+            .collect();
 
-        let bytes = std::fs::read(&canonical_icon).map_err(|error| format!("{error:#}"))?;
-        Ok(format!(
-            "data:image/png;base64,{}",
-            base64::engine::general_purpose::STANDARD.encode(bytes)
-        ))
+        Ok(icons)
     })
     .await
+}
+
+fn read_icon_data_url(canonical_root: &Path, icon_path: &str) -> Result<String, String> {
+    use base64::Engine as _;
+
+    let canonical_icon = std::path::PathBuf::from(icon_path)
+        .canonicalize()
+        .map_err(|error| format!("{error:#}"))?;
+
+    if !canonical_icon.starts_with(canonical_root) {
+        return Err("icon path is outside the icon cache".to_string());
+    }
+
+    let bytes = std::fs::read(&canonical_icon).map_err(|error| format!("{error:#}"))?;
+    Ok(format!(
+        "data:image/png;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    ))
 }
 
 pub fn apply_launch_on_startup(

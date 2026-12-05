@@ -47,7 +47,13 @@ import { SettingsPanel } from "./components/SettingsPanel";
 import { copyText } from "./lib/clipboard";
 import { buildCommandPreview } from "./lib/command-preview";
 import { displayOrder } from "./lib/item-order";
-import { childrenOf, flattenGroups, groupPathLabel, subtreeIds } from "./lib/group-tree";
+import {
+  childrenOf,
+  flattenGroups,
+  groupPathLabel,
+  subtreeIds,
+  subtreeSums,
+} from "./lib/group-tree";
 import { buildQueryActions, type QueryAction } from "./lib/query-actions";
 import {
   DISCOVERY_VIEW_ID,
@@ -327,14 +333,18 @@ function App() {
       DISCOVERY_VIEW_ID,
       discoveryCandidates().filter((candidate) => !candidate.alreadyExists).length,
     );
-    for (const group of groups()) {
-      // A group counts what selecting it shows: its own items and everything
-      // filed in the groups inside it.
-      const ids = new Set(subtreeIds(groups(), group.id));
-      counts.set(
-        group.id,
-        all.filter((item) => item.groupId !== null && ids.has(item.groupId)).length,
-      );
+    const currentGroups = groups();
+    const directCounts = new Map<string, number>();
+    for (const item of all) {
+      if (item.groupId !== null) {
+        directCounts.set(item.groupId, (directCounts.get(item.groupId) ?? 0) + 1);
+      }
+    }
+    // A group counts what selecting it shows: its own items and everything
+    // filed in the groups inside it.
+    const sums = subtreeSums(currentGroups, directCounts);
+    for (const group of currentGroups) {
+      counts.set(group.id, sums.get(group.id) ?? 0);
     }
     return counts;
   });

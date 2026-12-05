@@ -41,6 +41,142 @@ struct ConfigLocationFile {
     custom_data_dir: Option<String>,
 }
 
+/// Everything an export copies, cloned under the storage lock. The directory
+/// copy itself then runs without it, so the hotkey and tray callbacks are not
+/// queued behind a few hundred icon files.
+pub struct ExportSnapshot {
+    items_data: PersistedItems,
+    settings: Settings,
+    icons_dir: PathBuf,
+}
+
+impl ExportSnapshot {
+    pub fn write_to(&self, destination_root: &str) -> Result<PathBuf> {
+        let destination_root = PathBuf::from(destination_root.trim());
+        if destination_root.as_os_str().is_empty() {
+            return Err(anyhow!("export destination cannot be empty"));
+        }
+
+        fs::create_dir_all(&destination_root).with_context(|| {
+            format!(
+                "failed to create export destination {}",
+                destination_root.display()
+            )
+        })?;
+
+        let export_dir = unique_export_dir(&destination_root);
+        let export_icons_dir = export_dir.join("icons");
+        fs::create_dir_all(&export_icons_dir).with_context(|| {
+            format!(
+                "failed to create export icons directory {}",
+                export_icons_dir.display()
+            )
+        })?;
+
+        let mut items_data = self.items_data.clone();
+        remap_icon_paths(&mut items_data.items, &export_icons_dir);
+        write_json(&export_dir.join("items.json"), &items_data)?;
+        write_json(&export_dir.join("settings.json"), &self.settings)?;
+        copy_directory_contents(&self.icons_dir, &export_icons_dir)?;
+
+        Ok(export_dir)
+    }
+}
+
+/// An import whose documents are parsed and whose icons are copied into a
+/// staging folder, but which has not touched the live directory yet.
+pub struct PreparedImport {
+    items_data: PersistedItems,
+    settings: Settings,
+    staging_dir: PathBuf,
+}
+
+/// Reads an import and stages its icons next to the live folder. Nothing the app
+/// is using changes here, so this is safe to run without the storage lock.
+pub fn prepare_import(data_dir: &Path, source_dir: &str) -> Result<PreparedImport> {
+    let source_dir = PathBuf::from(source_dir.trim());
+    if source_dir.as_os_str().is_empty() {
+        return Err(anyhow!("import source cannot be empty"));
+    }
+
+    // Importing the live data directory would clear the icons folder and then
+    // copy it back from the directory that was just emptied — losing every icon
+    // and leaving items pointing at files that no longer exist.
+    if same_directory(&source_dir, data_dir) {
+        return Err(anyhow!(
+            "the import source is the folder DeskRun is already using"
+        ));
+    }
+
+    let items_path = source_dir.join("items.json");
+    let settings_path = source_dir.join("settings.json");
+    let icons_dir = source_dir.join("icons");
+
+    let items_data = read_json::<PersistedItems>(&items_path)?
+        .ok_or_else(|| anyhow!("items.json was not found in {}", source_dir.display()))?;
+    let settings = read_json::<Settings>(&settings_path)?
+        .ok_or_else(|| anyhow!("settings.json was not found in {}", source_dir.display()))?;
+
+    fs::create_dir_all(data_dir).context("failed to create data directory")?;
+
+    // Stage the icons first and only swap them in once the copy succeeded, so a
+    // failed import cannot wipe the icons already on disk.
+    let staging_dir = data_dir.join("icons.importing");
+    let _ = fs::remove_dir_all(&staging_dir);
+    fs::create_dir_all(&staging_dir).context("failed to create staging directory")?;
+    copy_directory_contents(&icons_dir, &staging_dir)?;
+
+    Ok(PreparedImport {
+        items_data,
+        settings,
+        staging_dir,
+    })
+}
+
+/// What a relocation has to write, cloned under the storage lock so the copy
+/// can run without it.
+pub struct RelocationPlan {
+    icons_dir: PathBuf,
+    next_dir: PathBuf,
+    next_icons_dir: PathBuf,
+    items_data: PersistedItems,
+    settings: Settings,
+    config_location_path: PathBuf,
+    next_location: ConfigLocationFile,
+}
+
+impl RelocationPlan {
+    pub fn execute(&self) -> Result<()> {
+        fs::create_dir_all(&self.next_dir).with_context(|| {
+            format!(
+                "failed to create config directory {}",
+                self.next_dir.display()
+            )
+        })?;
+
+        fs::create_dir_all(&self.next_icons_dir).with_context(|| {
+            format!(
+                "failed to create icons directory in {}",
+                self.next_icons_dir.display()
+            )
+        })?;
+
+        let mut items_data = self.items_data.clone();
+        remap_icon_paths(&mut items_data.items, &self.next_icons_dir);
+        write_json(&self.next_dir.join("items.json"), &items_data)?;
+        write_json(&self.next_dir.join("settings.json"), &self.settings)?;
+        copy_directory_contents(&self.icons_dir, &self.next_icons_dir)?;
+
+        if self.next_location.custom_data_dir.is_some() {
+            write_json(&self.config_location_path, &self.next_location)?;
+        } else {
+            let _ = fs::remove_file(&self.config_location_path);
+        }
+
+        Ok(())
+    }
+}
+
 impl StorageState {
     pub fn load(app: &AppHandle) -> Result<Self> {
         let default_data_dir = app
@@ -117,7 +253,11 @@ impl StorageState {
         &self.data_dir
     }
 
-    pub fn relocate(&self, app: &AppHandle, requested_dir: Option<&str>) -> Result<Self> {
+    /// Works out where the data is going and what has to be copied. `None` means
+    /// the destination is already the live directory, so there is nothing to do
+    /// but reload. The copy itself happens in [`RelocationPlan::execute`], off
+    /// the storage lock.
+    pub fn plan_relocation(&self, requested_dir: Option<&str>) -> Result<Option<RelocationPlan>> {
         let next_dir = requested_dir
             .map(str::trim)
             .filter(|value| !value.is_empty())
@@ -128,26 +268,10 @@ impl StorageState {
             if next_dir == self.default_data_dir {
                 let _ = fs::remove_file(&self.config_location_path);
             }
-            return Self::load(app);
+            return Ok(None);
         }
 
-        fs::create_dir_all(&next_dir)
-            .with_context(|| format!("failed to create config directory {}", next_dir.display()))?;
-
         let next_icons_dir = next_dir.join("icons");
-        fs::create_dir_all(&next_icons_dir).with_context(|| {
-            format!(
-                "failed to create icons directory in {}",
-                next_icons_dir.display()
-            )
-        })?;
-
-        let mut items_data = self.items_data.clone();
-        remap_icon_paths(&mut items_data.items, &next_icons_dir);
-        write_json(&next_dir.join("items.json"), &items_data)?;
-        write_json(&next_dir.join("settings.json"), &self.settings)?;
-        copy_directory_contents(&self.icons_dir, &next_icons_dir)?;
-
         let next_location = ConfigLocationFile {
             custom_data_dir: if next_dir == self.default_data_dir {
                 None
@@ -155,83 +279,47 @@ impl StorageState {
                 Some(next_dir.to_string_lossy().to_string())
             },
         };
-        if next_location.custom_data_dir.is_some() {
-            write_json(&self.config_location_path, &next_location)?;
-        } else {
-            let _ = fs::remove_file(&self.config_location_path);
-        }
 
-        Self::load(app)
+        Ok(Some(RelocationPlan {
+            icons_dir: self.icons_dir.clone(),
+            next_dir,
+            next_icons_dir,
+            items_data: self.items_data.clone(),
+            settings: self.settings.clone(),
+            config_location_path: self.config_location_path.clone(),
+            next_location,
+        }))
     }
 
-    pub fn export_to_directory(&self, destination_root: &str) -> Result<PathBuf> {
-        let destination_root = PathBuf::from(destination_root.trim());
-        if destination_root.as_os_str().is_empty() {
-            return Err(anyhow!("export destination cannot be empty"));
+    pub fn export_snapshot(&self) -> ExportSnapshot {
+        ExportSnapshot {
+            items_data: self.items_data.clone(),
+            settings: self.settings.clone(),
+            icons_dir: self.icons_dir.clone(),
         }
-
-        fs::create_dir_all(&destination_root).with_context(|| {
-            format!(
-                "failed to create export destination {}",
-                destination_root.display()
-            )
-        })?;
-
-        let export_dir = unique_export_dir(&destination_root);
-        let export_icons_dir = export_dir.join("icons");
-        fs::create_dir_all(&export_icons_dir).with_context(|| {
-            format!(
-                "failed to create export icons directory {}",
-                export_icons_dir.display()
-            )
-        })?;
-
-        let mut items_data = self.items_data.clone();
-        remap_icon_paths(&mut items_data.items, &export_icons_dir);
-        write_json(&export_dir.join("items.json"), &items_data)?;
-        write_json(&export_dir.join("settings.json"), &self.settings)?;
-        copy_directory_contents(&self.icons_dir, &export_icons_dir)?;
-
-        Ok(export_dir)
     }
 
-    pub fn import_from_directory(&mut self, source_dir: &str) -> Result<()> {
-        let source_dir = PathBuf::from(source_dir.trim());
-        if source_dir.as_os_str().is_empty() {
-            return Err(anyhow!("import source cannot be empty"));
+    /// Installs a prepared import. The icon folder is swapped with two renames,
+    /// so the window in which it is missing is as short as the filesystem allows.
+    pub fn apply_import(&mut self, prepared: PreparedImport) -> Result<()> {
+        let PreparedImport {
+            mut items_data,
+            settings,
+            staging_dir,
+        } = prepared;
+
+        let backup_dir = self.data_dir.join("icons.importing.old");
+        let _ = fs::remove_dir_all(&backup_dir);
+
+        if self.icons_dir.exists() {
+            fs::rename(&self.icons_dir, &backup_dir)
+                .context("failed to move the current icons aside")?;
         }
-
-        // Importing the live data directory would clear the icons folder and then
-        // copy it back from the directory that was just emptied — losing every
-        // icon and leaving items pointing at files that no longer exist.
-        if same_directory(&source_dir, &self.data_dir) {
-            return Err(anyhow!(
-                "the import source is the folder DeskRun is already using"
-            ));
+        if let Err(error) = fs::rename(&staging_dir, &self.icons_dir) {
+            let _ = fs::rename(&backup_dir, &self.icons_dir);
+            return Err(error).context("failed to install imported icons");
         }
-
-        let items_path = source_dir.join("items.json");
-        let settings_path = source_dir.join("settings.json");
-        let icons_dir = source_dir.join("icons");
-
-        let mut items_data = read_json::<PersistedItems>(&items_path)?
-            .ok_or_else(|| anyhow!("items.json was not found in {}", source_dir.display()))?;
-        let settings = read_json::<Settings>(&settings_path)?
-            .ok_or_else(|| anyhow!("settings.json was not found in {}", source_dir.display()))?;
-
-        fs::create_dir_all(&self.data_dir).context("failed to create data directory")?;
-
-        // Stage the icons first and only swap them in once the copy succeeded, so
-        // a failed import cannot wipe the icons already on disk.
-        let staging_dir = self.data_dir.join("icons.importing");
-        let _ = fs::remove_dir_all(&staging_dir);
-        fs::create_dir_all(&staging_dir).context("failed to create staging directory")?;
-        copy_directory_contents(&icons_dir, &staging_dir)?;
-
-        clear_directory_contents(&self.icons_dir)?;
-        fs::create_dir_all(&self.icons_dir).context("failed to recreate icons directory")?;
-        copy_directory_contents(&staging_dir, &self.icons_dir)?;
-        let _ = fs::remove_dir_all(&staging_dir);
+        let _ = fs::remove_dir_all(&backup_dir);
 
         remap_icon_paths(&mut items_data.items, &self.icons_dir);
         self.items_data = items_data;
@@ -689,15 +777,22 @@ impl StorageState {
     }
 
     pub fn reorder_items(&mut self, item_ids: Vec<String>) -> Result<Vec<LaunchItem>> {
+        // A linear scan per id made a drag of many rows quadratic; one map turns
+        // each lookup into a hash.
+        let index_by_id: HashMap<String, usize> = self
+            .items_data
+            .items
+            .iter()
+            .enumerate()
+            .map(|(index, item)| (item.id.clone(), index))
+            .collect();
+        let now = now_iso();
+
         for (index, item_id) in item_ids.iter().enumerate() {
-            if let Some(item) = self
-                .items_data
-                .items
-                .iter_mut()
-                .find(|item| item.id == *item_id)
-            {
+            if let Some(&item_index) = index_by_id.get(item_id) {
+                let item = &mut self.items_data.items[item_index];
                 item.sort_order = index as i32;
-                item.updated_at = now_iso();
+                item.updated_at = now.clone();
             }
         }
 
@@ -944,10 +1039,9 @@ impl StorageState {
         }
 
         self.items_data.items.sort_by(|left, right| {
-            let group_left = left.group_id.clone().unwrap_or_default();
-            let group_right = right.group_id.clone().unwrap_or_default();
-            group_left
-                .cmp(&group_right)
+            left.group_id
+                .as_deref()
+                .cmp(&right.group_id.as_deref())
                 .then(left.sort_order.cmp(&right.sort_order))
                 .then(left.name.cmp(&right.name))
         });
@@ -970,10 +1064,9 @@ impl StorageState {
     fn sorted_items(&self) -> Vec<LaunchItem> {
         let mut items = self.items_data.items.clone();
         items.sort_by(|left, right| {
-            let group_left = left.group_id.clone().unwrap_or_default();
-            let group_right = right.group_id.clone().unwrap_or_default();
-            group_left
-                .cmp(&group_right)
+            left.group_id
+                .as_deref()
+                .cmp(&right.group_id.as_deref())
                 .then(left.sort_order.cmp(&right.sort_order))
                 .then(left.name.cmp(&right.name))
         });
@@ -1322,31 +1415,6 @@ fn same_directory(left: &Path, right: &Path) -> bool {
         // If either cannot be resolved, fall back to a literal comparison.
         _ => left == right,
     }
-}
-
-fn clear_directory_contents(path: &Path) -> Result<()> {
-    if !path.exists() {
-        return Ok(());
-    }
-
-    for entry in fs::read_dir(path).with_context(|| format!("failed to read {}", path.display()))? {
-        let entry = entry?;
-        let target = entry.path();
-
-        if entry
-            .file_type()
-            .with_context(|| format!("failed to inspect {}", target.display()))?
-            .is_dir()
-        {
-            fs::remove_dir_all(&target)
-                .with_context(|| format!("failed to remove {}", target.display()))?;
-        } else {
-            fs::remove_file(&target)
-                .with_context(|| format!("failed to remove {}", target.display()))?;
-        }
-    }
-
-    Ok(())
 }
 
 #[cfg(test)]
