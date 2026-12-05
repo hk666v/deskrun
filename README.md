@@ -107,7 +107,7 @@ DeskRun 常驻托盘，按一次全局热键滑出来，光标已经落在搜索
 
 DeskRun 支持通过 `cmd.exe` 执行的命令型启动项。名字给出来，命令和参数分开填：**固定参数**每次都在，**运行时参数**是这次要传的，启动时拼在一起：
 
-![添加 CMD 命令](docs/images/deskrun-command-editor.webp)
+![编辑 CMD 命令](docs/images/deskrun-command-editor.webp)
 
 示例：
 
