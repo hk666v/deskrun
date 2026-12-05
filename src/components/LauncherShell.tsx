@@ -97,9 +97,14 @@ export function LauncherShell(props: LauncherShellProps) {
         } ${summonClass()}`}
       >
         <div class="pointer-events-none absolute inset-0 ambient-glow" />
+        <div class="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-white/12 to-transparent" />
 
+        {/* A drag strip across the top padding only. It used to be 32px tall and
+            started at the content edge, which meant it sat over the first row —
+            now the search field — and turned its upper half into a window drag
+            with a move cursor. */}
         <div
-          class="absolute top-5 right-5 left-5 z-chrome h-8 cursor-move select-none"
+          class="absolute top-0 right-4 left-4 z-chrome h-4 cursor-move select-none"
           onMouseDown={(event) => {
             if (event.button !== 0) {
               return;
@@ -109,7 +114,12 @@ export function LauncherShell(props: LauncherShellProps) {
           }}
         />
 
-        <div class="relative h-full p-5">{props.children}</div>
+        <div class="relative h-full p-4">{props.children}</div>
+
+        {/* A film over the whole window rather than only its background: the
+            texture is what keeps large dark panels from banding, and at this
+            strength it is not something the eye reads as a layer. */}
+        <div class="grain pointer-events-none absolute inset-0" />
 
         {props.dragging && (
           <div class="pointer-events-none absolute inset-0 z-scrim flex items-center justify-center rounded-window border border-dashed border-line-strong bg-surface/95 text-center">
@@ -127,16 +137,16 @@ export function LauncherShell(props: LauncherShellProps) {
           the window edge only overlaps a couple of pixels of what the user can
           actually see. These bands are deliberately generous — 16px on the
           edges, 20px at the corners — which still stops well short of any
-          interactive content, since the panel has 20px of padding inside a 6px
+          interactive content, since the panel has 16px of padding inside a 6px
           gutter. */}
       <ResizeHandle
         direction="North"
-        class="top-0 right-5 left-5 h-4 cursor-n-resize"
+        class="top-0 right-4 left-4 h-4 cursor-n-resize"
         onResize={startResize}
       />
       <ResizeHandle
         direction="South"
-        class="right-5 bottom-0 left-5 h-4 cursor-s-resize"
+        class="right-4 bottom-0 left-4 h-4 cursor-s-resize"
         onResize={startResize}
       />
       <ResizeHandle

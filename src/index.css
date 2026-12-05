@@ -11,25 +11,29 @@
      translucent wash and cannot stand in for it: it replaces the card's own
      colour rather than layering over it, and white at 3.5% over the panel is
      the same brightness as `raised` — a hover that changes nothing. */
-  --color-canvas: #0a0c10;
-  --color-surface: #10141b;
+  --color-canvas: #080a0e;
+  --color-surface: #0f131a;
   /* One step below `surface`, used where a column should read as recessed into
      the panel rather than as another box beside it. */
-  --color-sunken: #0d1016;
-  --color-raised: #161b24;
-  --color-raised-hover: #252c38;
+  --color-sunken: #0b0e13;
+  --color-raised: #151a23;
+  --color-raised-hover: #1c222d;
+  /* Floating surfaces get their own step: a menu or dialog has to separate from
+     the panel below it without borrowing the direction of the card hover. */
+  --color-overlay: #1a2029;
 
-  /* Hairlines: 2 steps */
-  --color-line: rgb(255 255 255 / 0.07);
-  --color-line-strong: rgb(255 255 255 / 0.13);
+  /* Hairlines: 2 steps, quieter than before. Separation is the job of the
+     surface ladder; a line is only a seam where two panels share an edge. */
+  --color-line: rgb(255 255 255 / 0.055);
+  --color-line-strong: rgb(255 255 255 / 0.11);
 
   /* Text: 4 levels. The faintest one carries the note line and the timestamps,
      which are quiet by intent but still have to be readable: at 26% white it
      was 2.3:1 against the panel, below the 3:1 floor for text this size. */
-  --color-fg: rgb(255 255 255 / 0.93);
-  --color-fg-muted: rgb(255 255 255 / 0.62);
-  --color-fg-subtle: rgb(255 255 255 / 0.44);
-  --color-fg-faint: rgb(255 255 255 / 0.34);
+  --color-fg: rgb(255 255 255 / 0.94);
+  --color-fg-muted: rgb(255 255 255 / 0.66);
+  --color-fg-subtle: rgb(255 255 255 / 0.46);
+  --color-fg-faint: rgb(255 255 255 / 0.32);
 
   /* Fills: 4 levels */
   --color-fill: rgb(255 255 255 / 0.035);
@@ -39,16 +43,16 @@
 
   /* Signal: the accent, and the warmer note it turns into across a gradient.
      Reserved for selection and the single primary action. */
-  --color-signal: #f0a63a;
+  --color-signal: #f2a93b;
   --color-signal-hot: #ff7a3c;
-  --color-signal-soft: rgb(240 166 58 / 0.13);
-  --color-signal-line: rgb(240 166 58 / 0.4);
+  --color-signal-soft: rgb(242 169 59 / 0.1);
+  --color-signal-line: rgb(242 169 59 / 0.32);
   /* For the glows: strong enough to read as light, weak enough not to become a
      second surface */
-  --color-signal-glow: rgb(255 138 60 / 0.4);
+  --color-signal-glow: rgb(255 138 60 / 0.34);
   /* Between the two: the pointer's spotlight, which has to be visible on a row
      only 56px tall without turning the row into a highlight */
-  --color-signal-wash: rgb(240 166 58 / 0.22);
+  --color-signal-wash: rgb(242 169 59 / 0.2);
 
   /* Danger: destructive actions and errors only */
   --color-danger: #f4736f;
@@ -86,22 +90,23 @@
   --text-display--line-height: 26px;
 
   /* Radii: 3 steps */
-  --radius-sharp: 5px;
-  --radius-panel: 10px;
-  --radius-window: 16px;
+  --radius-sharp: 6px;
+  --radius-panel: 12px;
+  --radius-window: 18px;
 
-  --shadow-float: 0 0 0 1px rgb(255 255 255 / 0.06), 0 14px 34px -10px rgb(0 0 0 / 0.62),
-    0 2px 6px rgb(0 0 0 / 0.45);
-  --shadow-overlay: 0 20px 48px -16px rgb(0 0 0 / 0.68);
+  --shadow-float: 0 0 0 1px rgb(255 255 255 / 0.05), 0 18px 40px -12px rgb(0 0 0 / 0.6),
+    0 2px 8px rgb(0 0 0 / 0.4);
+  --shadow-overlay: 0 0 0 1px rgb(255 255 255 / 0.05), 0 24px 56px -18px rgb(0 0 0 / 0.68);
   /* The accent used as light rather than as a fill: the selected card sits in
      its own warmth instead of only changing its border. */
-  --shadow-select: 0 0 0 1px var(--color-signal-line), 0 12px 34px -14px var(--color-signal-glow),
+  --shadow-select: 0 0 0 1px var(--color-signal-line), 0 16px 40px -18px var(--color-signal-glow),
     0 2px 10px -6px var(--color-signal-glow);
 
   --ease-sharp: cubic-bezier(0.22, 1, 0.36, 1);
 
   --animate-fade-in: fade-in 110ms ease-out;
   --animate-pop-in: pop-in 130ms var(--ease-sharp);
+  --animate-rise: rise 140ms var(--ease-sharp);
   --animate-slide-in: slide-in-right 150ms var(--ease-sharp);
   --animate-summon: summon 150ms var(--ease-sharp);
   --animate-underline: underline 180ms var(--ease-sharp);
@@ -120,6 +125,17 @@
   from {
     opacity: 0;
     transform: translateY(2px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.985);
   }
   to {
     opacity: 1;
@@ -185,6 +201,23 @@
   animation-delay: var(--row-delay, 0ms);
 }
 
+/* A field that is listening for a combination says so with a slow amber breath
+   rather than a static ring: it is the one state in the settings drawer with a
+   beginning and an end, and the motion is what marks it as temporary. */
+@keyframes recording-pulse {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 1px var(--color-signal-line),
+      0 0 12px -7px var(--color-signal-glow);
+  }
+  50% {
+    box-shadow:
+      0 0 0 1px var(--color-signal-line),
+      0 0 22px -4px var(--color-signal-glow);
+  }
+}
+
 /* Tailwind 4 has no --z-* theme namespace, so the layer ladder lives here. */
 @utility z-sticky {
   z-index: 20;
@@ -216,6 +249,22 @@
   transition-timing-function: var(--ease-sharp);
 }
 
+@utility recording-glow {
+  border-color: var(--color-signal-line);
+  background-color: var(--color-canvas);
+  animation: recording-pulse 1.6s ease-in-out infinite;
+}
+
+/* Barely-there noise over the window. Large dark surfaces band on cheap panels
+   and read as flat on good ones; a few percent of grain is what makes them feel
+   like a material instead of a fill. */
+@utility grain {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)'/%3E%3C/svg%3E");
+  background-size: 140px 140px;
+  opacity: 0.035;
+  mix-blend-mode: soft-light;
+}
+
 /* A corner of light in the window. It does no job — it is what keeps a screen
    of near-black from reading as switched off.
    Neutral, not the accent: every surface here is the same cool blue-black, and
@@ -224,10 +273,61 @@
    fill in the palette — light that out-shines the panels makes them look like
    holes rather than surfaces. */
 @utility ambient-glow {
+  background-image:
+    radial-gradient(120% 90% at 14% -10%, rgb(255 255 255 / 0.05), transparent 55%),
+    radial-gradient(90% 70% at 92% 108%, rgb(255 255 255 / 0.018), transparent 60%);
+}
+
+/* Panels separate from the canvas with brightness alone. A one-pixel inner
+   highlight along the top edge is what keeps a dark surface from looking like
+   a hole cut into the window. */
+@utility inner-highlight {
+  background-image: linear-gradient(
+    to bottom,
+    rgb(255 255 255 / 0.04),
+    transparent 1px
+  );
+}
+
+/* The sidebar reads as a pane of smoked glass sitting in front of the canvas:
+   a faint top-down light, a lit edge, and a shadow deep enough to lift it off
+   the background without drawing a line around it. */
+@utility sidebar-glass {
+  background-color: color-mix(in srgb, var(--color-sunken) 84%, transparent);
+  background-image: linear-gradient(
+    180deg,
+    rgb(255 255 255 / 0.045),
+    rgb(255 255 255 / 0.008) 34%,
+    transparent 72%
+  );
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.055),
+    0 18px 40px -28px rgb(0 0 0 / 0.9);
+}
+
+/* Floating surfaces: menus, dialogs, drawers. A little lighter than the panel
+   they cover, frosted, with a hairline of light along the top edge. */
+@utility overlay-glass {
+  background-color: color-mix(in srgb, var(--color-overlay) 90%, transparent);
+  background-image: linear-gradient(
+    180deg,
+    rgb(255 255 255 / 0.065),
+    rgb(255 255 255 / 0.012) 38%,
+    transparent 70%
+  );
+  backdrop-filter: blur(18px) saturate(1.08);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.07),
+    var(--shadow-overlay);
+}
+
+/* The quiet light behind an empty state. It gives the message somewhere to sit
+   without drawing a box around the silence. */
+@utility empty-halo {
   background-image: radial-gradient(
-    120% 90% at 14% -10%,
-    var(--color-fill),
-    transparent 55%
+    52% 46% at 50% 38%,
+    rgb(255 255 255 / 0.05),
+    transparent 72%
   );
 }
 
@@ -291,7 +391,7 @@
 
   :focus-visible {
     outline: 2px solid var(--color-signal);
-    outline-offset: 1px;
+    outline-offset: 2px;
   }
 
   ::selection {

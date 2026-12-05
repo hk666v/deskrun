@@ -104,6 +104,30 @@ function describeError(error: unknown) {
   return String(error);
 }
 
+/// The short tag the cards use for an item whose icon is missing, repeated here
+/// so the preview's header matches what the row it describes showed.
+const PREVIEW_KIND_TAG: Record<LaunchItem["kind"], string> = {
+  exe: "EXE",
+  link: "LNK",
+  folder: "DIR",
+  url: "URL",
+  command: "CMD",
+};
+
+function previewKindTag(kind: LaunchItem["kind"]) {
+  return PREVIEW_KIND_TAG[kind];
+}
+
+function previewKindLabel(kind: LaunchItem["kind"]) {
+  return kind === "exe" || kind === "link"
+    ? t("preview.kindApp")
+    : kind === "folder"
+      ? t("preview.kindFolder")
+      : kind === "url"
+        ? t("preview.kindUrl")
+        : t("preview.kindCommand");
+}
+
 function App() {
   const currentWindow = getCurrentWindow();
   const [items, setItems] = createSignal<LaunchItem[]>([]);
@@ -851,7 +875,7 @@ function App() {
       {/* The sidebar and the content are two panels side by side. Hiding the
           column gives its width back to the list, which is the whole reason to
           hide it. */}
-      <div class="flex h-full gap-4">
+      <div class="flex h-full gap-3">
         <Show when={!settings().sidebarCollapsed}>
           <GroupSidebar
             groups={groups()}
@@ -873,6 +897,8 @@ function App() {
             onDeleteGroup={handleDeleteGroup}
             onCreateGroup={handleCreateGroup}
             onFocusSearch={focusSearch}
+            toggleShortcut={settings().toggleSidebarKey}
+            onCollapse={toggleSidebar}
           />
         </Show>
 
@@ -881,14 +907,15 @@ function App() {
               between them is theirs to set. Left to the column's uniform gap the
               title floated with a hole under it. */}
           <div class="flex shrink-0 flex-col gap-3">
-            <div class="flex h-6 items-center justify-between select-none">
+            <Show when={settings().sidebarCollapsed}>
+            <div class="flex h-7 items-center justify-between select-none">
               {/* Bottom-aligned rather than centred: the badge belongs on the
                   wordmark's line, not floating in the middle of the band. */}
               <div class="flex min-w-0 items-end gap-2">
                 {/* The wordmark is the one place the accent is allowed to be
                     purely decorative: it is where the eye lands first, and a lit
                     name reads as "this thing is on". */}
-                <h1 class="bg-gradient-to-r from-fg to-signal bg-clip-text text-display font-semibold tracking-tight text-transparent drop-shadow-[0_0_18px_var(--color-signal-soft)]">
+                <h1 class="bg-gradient-to-r from-fg to-signal bg-clip-text text-title font-semibold tracking-tight text-transparent drop-shadow-[0_0_18px_var(--color-signal-soft)]">
                   DeskRun
                 </h1>
 
@@ -942,6 +969,7 @@ function App() {
                 {settings().sidebarCollapsed ? t("app.showGroups") : t("app.hideGroups")}
               </button>
             </div>
+            </Show>
 
           {/* Startup problems such as "the hotkey was taken" are not transient, so
               they live here rather than in the two-second toast. */}
@@ -978,6 +1006,11 @@ function App() {
                 // Typing always means searching, whatever the arrow keys were
                 // pointed at a moment ago.
                 setPane("results");
+              }}
+              onClear={() => {
+                setQuery("");
+                setPane("results");
+                focusSearch();
               }}
               onAddApp={handlePickApp}
               onAddFolder={handlePickFolder}
@@ -1021,6 +1054,8 @@ function App() {
                   setContextMenu({ item, x, y });
                 }}
                 onReorder={handleReorder}
+                onAddApp={handlePickApp}
+                onOpenSettings={() => setSettingsOpen(true)}
               />
             }
           >
@@ -1047,7 +1082,7 @@ function App() {
       <Show when={hoverPreviewDisplay()}>
         {(preview) => (
         <div
-          class="pointer-events-none fixed z-float animate-pop-in overflow-hidden rounded-panel border border-line-strong bg-raised shadow-overlay"
+          class="overlay-glass pointer-events-none fixed z-float animate-pop-in overflow-hidden rounded-panel"
           style={{
             width: `${preview().width}px`,
             left: `${preview().left}px`,
@@ -1055,8 +1090,22 @@ function App() {
           }}
         >
           <div class="relative flex max-h-[240px] min-h-0 flex-col gap-3 overflow-y-auto p-3">
+            <div class="flex items-center gap-2.5 border-b border-line pb-2.5">
+              <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-sharp border border-line bg-fill font-mono text-micro text-fg-subtle">
+                {previewKindTag(preview().item.kind)}
+              </span>
+              <div class="min-w-0 flex-1">
+                <div class="truncate text-label font-medium text-fg">
+                  {preview().item.name}
+                </div>
+                <div class="mt-0.5 text-meta text-fg-faint">
+                  {previewKindLabel(preview().item.kind)}
+                </div>
+              </div>
+            </div>
+
             <Show when={preview().item.kind === "command"}>
-              <div class="min-w-0 border-l border-line pl-2">
+              <div class="min-w-0 rounded-sharp bg-inset/60 px-2.5 py-2">
                 <div class="text-micro text-fg-subtle">{t("preview.command")}</div>
                 <div class="mt-1 font-mono text-data break-all whitespace-pre-wrap text-fg-muted">
                   {buildCommandPreview(preview().item)}
@@ -1065,7 +1114,7 @@ function App() {
             </Show>
 
             <Show when={preview().item.note?.trim()}>
-              <div class="min-w-0 border-l border-line pl-2">
+              <div class="min-w-0 rounded-sharp bg-inset/60 px-2.5 py-2">
                 <div class="text-micro text-fg-subtle">{t("preview.note")}</div>
                 <div class="mt-1 text-label break-words whitespace-pre-wrap text-fg-muted">
                   {preview().item.note}
@@ -1267,7 +1316,7 @@ function App() {
 
       <Show when={pendingAction()}>
         {(pending) => (
-          <div class="fixed inset-x-0 bottom-0 z-toast flex animate-pop-in items-center gap-3 border-t border-line bg-raised px-4 py-3 shadow-overlay">
+          <div class="overlay-glass fixed inset-x-0 bottom-0 z-toast flex animate-pop-in items-center gap-3 px-4 py-3">
             <p class="min-w-0 flex-1 text-label text-fg-muted">{pending().message}</p>
             <button
               type="button"
@@ -1295,9 +1344,10 @@ function App() {
         <div
           role="status"
           aria-live="polite"
-          class="pointer-events-none fixed right-4 bottom-4 z-toast animate-pop-in rounded-sharp border border-line bg-raised px-3 py-2 text-label text-fg-muted shadow-overlay"
+          class="overlay-glass pointer-events-none fixed bottom-4 left-1/2 z-toast flex max-w-[calc(100vw-32px)] -translate-x-1/2 animate-pop-in items-center gap-2 rounded-full px-3.5 py-2 text-label text-fg-muted"
         >
-          {feedback()}
+          <span class="h-1.5 w-1.5 shrink-0 rounded-full bg-signal shadow-[0_0_8px_var(--color-signal-glow)]" />
+          <span class="truncate">{feedback()}</span>
         </div>
       </Show>
     </LauncherShell>

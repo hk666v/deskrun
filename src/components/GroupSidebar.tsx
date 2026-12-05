@@ -1,6 +1,11 @@
-import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, type JSX } from "solid-js";
 import type { Group } from "../types";
-import { SYSTEM_VIEWS } from "../lib/views";
+import {
+  DISCOVERY_VIEW_ID,
+  FAVORITES_VIEW_ID,
+  RECENT_VIEW_ID,
+  SYSTEM_VIEWS,
+} from "../lib/views";
 import { childrenOf, flattenGroups, type GroupRow } from "../lib/group-tree";
 import { t } from "../lib/i18n";
 import { useGroupDrag, type DropPlacement } from "./useGroupDrag";
@@ -40,6 +45,9 @@ interface GroupSidebarProps {
   /// Resolves to false when the group could not be created, so the inline editor
   /// can stay open with the name still in it.
   onCreateGroup: (name: string, parentId: string | null) => Promise<boolean>;
+  /// The key that puts the column away, shown in the collapse button's tooltip.
+  toggleShortcut: string;
+  onCollapse: () => void;
 }
 
 /// One entry of the group's context menu.
@@ -212,7 +220,7 @@ export function GroupSidebar(props: GroupSidebarProps) {
       placeholder={t("group.newGroup")}
       aria-label={t("group.newGroupName")}
       style={{ "margin-left": `${8 + depth * 12}px` }}
-      class="my-0.5 h-7 w-[calc(100%-8px)] shrink-0 rounded-sharp border border-signal-line bg-inset px-2 text-label text-fg outline-none placeholder:text-fg-faint"
+      class="my-0.5 h-8 w-[calc(100%-8px)] shrink-0 rounded-sharp border border-signal-line bg-inset px-2 text-label text-fg outline-none placeholder:text-fg-faint"
     />
   );
 
@@ -237,13 +245,24 @@ export function GroupSidebar(props: GroupSidebarProps) {
         // The caret stays in the search field, as it does for the group rows.
         onMouseDown={(event) => event.preventDefault()}
         title={label}
-        class={`relative flex h-7 w-full shrink-0 items-center gap-2 rounded-sharp px-2 text-left text-label transition-colors duration-100 ${
-          active() ? "bg-fill-strong text-fg" : "text-fg-muted hover:bg-fill hover:text-fg"
+        class={`relative flex h-8 w-full shrink-0 items-center gap-1 rounded-sharp pr-2 pl-1 text-left text-label transition-colors duration-100 ${
+          active() ? "text-fg" : "text-fg-muted hover:bg-fill hover:text-fg"
         }`}
       >
         <Show when={active()}>{selectionMarks()}</Show>
-        <span class="min-w-0 flex-1 truncate">{label}</span>
-        <span class="shrink-0 font-mono text-micro text-fg-faint">
+        <span
+          class={`flex h-4 w-4 shrink-0 items-center justify-center ${
+            active() ? "text-fg-subtle" : "text-fg-faint"
+          }`}
+        >
+          {viewIcon(viewId)}
+        </span>
+        <span class={`min-w-0 flex-1 truncate ${active() ? "font-medium" : ""}`}>{label}</span>
+        <span
+          class={`min-w-[24px] shrink-0 rounded-full px-1.5 text-center font-mono text-meta tabular-nums ${
+            active() ? "bg-fill-strong text-fg-subtle" : "bg-fill text-fg-faint"
+          }`}
+        >
           {props.counts.get(viewId) ?? 0}
         </span>
       </button>
@@ -260,8 +279,8 @@ export function GroupSidebar(props: GroupSidebarProps) {
         ref={(element) => {
           drag.rowRefs.set(group.id, element);
         }}
-        class={`group/row relative flex h-7 w-full shrink-0 items-center gap-1 rounded-sharp pr-1 transition-colors duration-100 ${
-          active() ? "bg-fill-strong" : "hover:bg-fill"
+        class={`group/row relative flex h-8 w-full shrink-0 items-center gap-1 rounded-sharp pr-1 transition-colors duration-100 ${
+          active() ? "text-fg" : "hover:bg-fill"
         } ${
           drag.dragGroupId() === group.id && drag.dragActive()
             ? "cursor-grabbing opacity-40"
@@ -349,7 +368,7 @@ export function GroupSidebar(props: GroupSidebarProps) {
               }}
               title={group.name}
               class={`min-w-0 flex-1 truncate text-left text-label transition-colors duration-100 ${
-                active() ? "text-fg" : "text-fg-muted group-hover/row:text-fg"
+                active() ? "font-medium text-fg" : "text-fg-muted group-hover/row:text-fg"
               }`}
             >
               {group.name}
@@ -376,7 +395,11 @@ export function GroupSidebar(props: GroupSidebarProps) {
           />
         </Show>
 
-        <span class="shrink-0 font-mono text-micro text-fg-faint">
+        <span
+          class={`min-w-[24px] shrink-0 rounded-full px-1.5 text-center font-mono text-meta tabular-nums ${
+            active() ? "bg-fill-strong text-fg-subtle" : "bg-fill text-fg-faint"
+          }`}
+        >
           {props.counts.get(group.id) ?? 0}
         </span>
 
@@ -424,7 +447,8 @@ export function GroupSidebar(props: GroupSidebarProps) {
     // plain div here would take a slot and a gap with it.
     <div class={`pointer-events-none absolute inset-0 ${props.live ? "" : "opacity-40"}`}>
       <div class="pointer-events-none absolute inset-0 bg-gradient-to-r from-signal-soft to-transparent" />
-      <div class="pointer-events-none absolute inset-y-1 left-0 w-[2px] rounded-full bg-gradient-to-b from-signal to-signal-hot" />
+      <div class="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-signal-line to-transparent opacity-70" />
+      <div class="pointer-events-none absolute inset-y-1 left-0 w-[2px] rounded-full bg-gradient-to-b from-signal to-signal-hot shadow-[0_0_14px_var(--color-signal-glow)]" />
     </div>
   );
 
@@ -433,12 +457,51 @@ export function GroupSidebar(props: GroupSidebarProps) {
       aria-label={t("group.viewsAndGroups")}
       // Above the shell's drag strip, which reaches across the top of the window
       // and would otherwise swallow the first row's clicks.
-      class="relative z-chrome flex w-[168px] shrink-0 flex-col rounded-panel bg-sunken p-2"
+      class="sidebar-glass relative z-chrome flex w-[196px] shrink-0 flex-col overflow-hidden rounded-panel p-2"
     >
+      <div class="pointer-events-none absolute inset-0 rounded-panel bg-[radial-gradient(120%_70%_at_8%_-12%,rgb(255_255_255/0.07),transparent_58%)]" />
+      <div class="pointer-events-none absolute inset-y-8 right-0 z-10 w-px bg-gradient-to-b from-transparent via-white/10 to-transparent" />
+
+      {/* The wordmark lives here now: the content column starts with the search
+          field, which is what a launcher is for. The collapse control is next to
+          it because it belongs to the column it hides. */}
+      <div class="relative flex shrink-0 items-center justify-between gap-2 px-1 pt-1 pb-2">
+        <h1 class="bg-gradient-to-r from-fg to-signal bg-clip-text text-display font-semibold tracking-tight text-transparent drop-shadow-[0_0_18px_var(--color-signal-soft)]">
+          DeskRun
+        </h1>
+        <button
+          type="button"
+          onClick={props.onCollapse}
+          aria-label={t("app.hideGroups")}
+          title={`${t("app.hideGroups")} (${props.toggleShortcut})`}
+          class="flex h-6 w-6 shrink-0 items-center justify-center rounded-sharp text-fg-faint transition-colors duration-100 hover:bg-fill hover:text-fg-muted"
+        >
+          <svg
+            viewBox="0 0 16 16"
+            class="h-3.5 w-3.5"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M10 3.5L5.5 8l4.5 4.5" />
+          </svg>
+        </button>
+      </div>
+      <div class="mx-1 mb-1 h-px shrink-0 bg-gradient-to-r from-line to-transparent" />
+
+      <div class="px-2 pt-0.5 pb-1 text-meta font-medium tracking-[0.1em] text-fg-subtle uppercase">
+        {t("group.sectionViews")}
+      </div>
+
       <For each={SYSTEM_VIEWS}>{(view) => systemRow(view.id, view.label)}</For>
 
       <Show when={props.groups.length > 0}>
-        <div aria-hidden="true" class="my-2 h-px shrink-0 bg-line" />
+        <div class="mt-2 px-2 pb-1 text-meta font-medium tracking-[0.1em] text-fg-subtle uppercase">
+          {t("group.sectionGroups")}
+        </div>
       </Show>
 
       {/* The groups scroll; everything above and below them stays put, so the
@@ -463,7 +526,7 @@ export function GroupSidebar(props: GroupSidebarProps) {
             type="button"
             onClick={() => startCreate(null)}
             title={t("group.newGroup")}
-            class="mt-2 flex h-7 shrink-0 items-center gap-2 rounded-sharp px-2 text-left text-label text-fg-subtle transition-colors duration-100 hover:bg-fill hover:text-fg-muted"
+            class="mt-2 flex h-8 shrink-0 items-center gap-2 rounded-sharp px-2 text-left text-label text-fg-subtle transition-colors duration-100 hover:bg-fill hover:text-fg-muted"
           >
             <svg
               viewBox="0 0 16 16"
@@ -487,7 +550,7 @@ export function GroupSidebar(props: GroupSidebarProps) {
         {(state) => (
           <>
             <div
-              class="fixed inset-0 z-scrim"
+              class="fixed inset-0 z-scrim bg-[rgb(4_6_10/0.28)] backdrop-blur-[2px]"
               onMouseDown={() => {
                 groupMenu.closeMenu();
               }}
@@ -516,7 +579,7 @@ export function GroupSidebar(props: GroupSidebarProps) {
                   groupMenu.closeMenu();
                 }
               }}
-              class="fixed z-menu min-w-[180px] animate-pop-in overflow-hidden rounded-panel border border-line-strong bg-raised p-1 shadow-overlay outline-none"
+              class="overlay-glass fixed z-menu min-w-[180px] animate-pop-in overflow-hidden rounded-panel p-1 outline-none"
               style={{
                 left: `${groupMenu.menuPosition().left}px`,
                 top: `${groupMenu.menuPosition().top}px`,
@@ -530,7 +593,7 @@ export function GroupSidebar(props: GroupSidebarProps) {
                     tabIndex={-1}
                     onClick={() => groupMenu.runMenuEntry(entry)}
                     onMouseEnter={() => groupMenu.setMenuHighlight(index())}
-                    class={`flex w-full items-center rounded-sharp px-2 py-1.5 text-left text-label transition-colors duration-100 ${
+                    class={`flex w-full items-center rounded-sharp px-2.5 py-1.5 text-left text-label transition-colors duration-100 ${
                       entry.danger
                         ? "text-danger hover:bg-danger-soft"
                         : "text-fg-muted hover:text-fg"
@@ -538,7 +601,7 @@ export function GroupSidebar(props: GroupSidebarProps) {
                       index() === groupMenu.menuHighlight()
                         ? entry.danger
                           ? "bg-danger-soft"
-                          : "bg-fill"
+                          : "bg-signal-soft text-fg"
                         : ""
                     }`}
                   >
@@ -551,5 +614,61 @@ export function GroupSidebar(props: GroupSidebarProps) {
         )}
       </Show>
     </nav>
+  );
+}
+
+function ViewIcon(props: { children: JSX.Element }) {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      class="h-3.5 w-3.5"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.5"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
+      {props.children}
+    </svg>
+  );
+}
+
+/// The built-in views are one family: a shape each, drawn at the same weight, so
+/// the column reads as a list rather than as a stack of words.
+function viewIcon(id: string | null) {
+  if (id === FAVORITES_VIEW_ID) {
+    return (
+      <ViewIcon>
+        <path d="m8 2.5 1.7 3.5 3.8.5-2.8 2.7.7 3.8L8 11.2l-3.4 1.8.7-3.8L2.5 6.5l3.8-.5z" />
+      </ViewIcon>
+    );
+  }
+
+  if (id === RECENT_VIEW_ID) {
+    return (
+      <ViewIcon>
+        <circle cx="8" cy="8" r="5.5" />
+        <path d="M8 5v3.2l2 1.3" />
+      </ViewIcon>
+    );
+  }
+
+  if (id === DISCOVERY_VIEW_ID) {
+    return (
+      <ViewIcon>
+        <circle cx="8" cy="8" r="5.5" />
+        <path d="m10.5 5.5-1.4 3.6-3.6 1.4 1.4-3.6z" />
+      </ViewIcon>
+    );
+  }
+
+  return (
+    <ViewIcon>
+      <rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1" />
+      <rect x="9" y="2.5" width="4.5" height="4.5" rx="1" />
+      <rect x="2.5" y="9" width="4.5" height="4.5" rx="1" />
+      <rect x="9" y="9" width="4.5" height="4.5" rx="1" />
+    </ViewIcon>
   );
 }

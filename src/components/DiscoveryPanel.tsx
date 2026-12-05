@@ -1,7 +1,8 @@
-import { For, Show, createEffect, createMemo } from "solid-js";
+import { For, Show, createMemo } from "solid-js";
 import type { DiscoveryCandidate, DiscoveryScanOptions } from "../types";
 import { compactPath } from "../lib/paths";
 import { t } from "../lib/i18n";
+import { CheckBox } from "./CheckBox";
 
 interface DiscoveryPanelProps {
   busy: boolean;
@@ -42,7 +43,6 @@ const MATCH_LABEL: Record<
 };
 
 export function DiscoveryPanel(props: DiscoveryPanelProps) {
-  let selectAllRef!: HTMLInputElement;
   // Source is gone as a column: it was two near-empty cells taking the width the
   // path needed, and `match` already says how much to trust a row.
   const rowColumns = "grid-cols-[16px_minmax(0,1fr)_72px]";
@@ -99,12 +99,6 @@ export function DiscoveryPanel(props: DiscoveryPanelProps) {
     ).length;
   });
 
-  createEffect(() => {
-    if (selectAllRef) {
-      selectAllRef.indeterminate = !allVisibleSelected() && someVisibleSelected();
-    }
-  });
-
   const emptyMessage = () => {
     if (props.candidates.length === 0) {
       return t("discovery.emptyScan");
@@ -119,7 +113,7 @@ export function DiscoveryPanel(props: DiscoveryPanelProps) {
   };
 
   return (
-    <div class="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-panel border border-line bg-surface p-3">
+    <div class="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-panel bg-surface p-3 inner-highlight">
       <div class="flex shrink-0 items-center justify-between gap-3 px-1">
         <h2 class="text-title font-semibold text-fg">{t("discovery.title")}</h2>
 
@@ -190,14 +184,13 @@ export function DiscoveryPanel(props: DiscoveryPanelProps) {
         <div class="mx-1 h-4 w-px shrink-0 bg-line" />
 
         <label class="flex shrink-0 cursor-pointer items-center gap-2 text-label text-fg-muted">
-          <input
-            ref={selectAllRef}
-            type="checkbox"
+          <CheckBox
             checked={allVisibleSelected()}
-            onChange={(event) =>
-              props.onToggleAllVisible(selectableCandidateIds(), event.currentTarget.checked)
+            indeterminate={!allVisibleSelected() && someVisibleSelected()}
+            onChange={(checked) =>
+              props.onToggleAllVisible(selectableCandidateIds(), checked)
             }
-            class="h-3.5 w-3.5 accent-signal"
+            label={t("discovery.selectAll")}
           />
           <span>{t("discovery.selectAll")}</span>
         </label>
@@ -226,14 +219,15 @@ export function DiscoveryPanel(props: DiscoveryPanelProps) {
         <Show
           when={filteredCandidates().length > 0}
           fallback={
-            <div class="flex min-h-full items-center justify-center rounded-panel border border-dashed border-line px-6 text-center text-label text-fg-subtle">
-              {emptyMessage()}
+            <div class="relative flex min-h-full items-center justify-center rounded-panel px-6 text-center text-label text-fg-subtle">
+              <div class="pointer-events-none absolute inset-0 empty-halo" />
+              <span class="relative">{emptyMessage()}</span>
             </div>
           }
         >
           <div class="flex min-h-0 flex-col">
             <div
-              class={`sticky top-0 z-sticky grid ${rowColumns} items-center gap-3 border-b border-line bg-surface px-2 py-1 text-micro text-fg-subtle`}
+              class={`sticky top-0 z-sticky grid ${rowColumns} items-center gap-3 border-b border-line bg-surface/95 px-2 py-1.5 text-micro font-medium uppercase tracking-[0.08em] text-fg-subtle backdrop-blur-[2px]`}
             >
               <div />
               <div>{t("discovery.name")}</div>
@@ -246,14 +240,11 @@ export function DiscoveryPanel(props: DiscoveryPanelProps) {
                     candidate.alreadyExists ? "opacity-45" : "hover:bg-fill"
                   }`}
                 >
-                  <input
-                    type="checkbox"
+                  <CheckBox
                     checked={props.selectedIds.includes(candidate.id)}
                     disabled={candidate.alreadyExists}
-                    onChange={(event) =>
-                      props.onToggleSelected(candidate.id, event.currentTarget.checked)
-                    }
-                    class="h-3.5 w-3.5 shrink-0 accent-signal"
+                    onChange={(checked) => props.onToggleSelected(candidate.id, checked)}
+                    label={candidate.name}
                   />
 
                   <div class="min-w-0">
@@ -298,9 +289,9 @@ interface ChipProps {
 function SourceChip(props: ChipProps) {
   return (
     <label
-      class={`inline-flex shrink-0 cursor-pointer items-center rounded-sharp border px-2 py-1 text-label transition-colors duration-100 ${
+      class={`inline-flex shrink-0 cursor-pointer items-center rounded-full border px-2.5 py-1 text-label surface-transition ${
         props.checked
-          ? "border-line-strong bg-fill-strong text-fg"
+          ? "border-line-strong bg-fill text-fg"
           : "border-line text-fg-subtle hover:bg-fill hover:text-fg-muted"
       }`}
     >
@@ -318,9 +309,9 @@ function SourceChip(props: ChipProps) {
 function ToggleChip(props: ChipProps) {
   return (
     <label
-      class={`inline-flex shrink-0 cursor-pointer items-center rounded-sharp border px-2 py-1 text-label transition-colors duration-100 ${
+      class={`inline-flex shrink-0 cursor-pointer items-center rounded-full border px-2.5 py-1 text-label surface-transition ${
         props.checked
-          ? "border-line-strong bg-fill-strong text-fg"
+          ? "border-line-strong bg-fill text-fg"
           : "border-line text-fg-subtle hover:bg-fill hover:text-fg-muted"
       }`}
     >
@@ -343,14 +334,24 @@ function ConfidenceMeta(props: ConfidenceMetaProps) {
   const label = MATCH_LABEL[props.confidence];
   const tone =
     props.confidence === "high"
-      ? "text-signal"
+      ? "border-signal-line bg-signal-soft text-signal"
       : props.confidence === "medium"
-        ? "text-fg-muted"
-        : "text-fg-faint";
+        ? "border-line bg-fill text-fg-muted"
+        : "border-line bg-inset text-fg-faint";
+  const dot =
+    props.confidence === "high"
+      ? "bg-signal shadow-[0_0_6px_var(--color-signal-glow)]"
+      : props.confidence === "medium"
+        ? "bg-fg-muted"
+        : "bg-fg-faint";
 
   return (
-    <span class={`truncate text-micro ${tone}`} title={label.hint}>
-      {label.text}
+    <span
+      class={`inline-flex w-fit items-center gap-1.5 rounded-full border px-1.5 py-0.5 text-micro ${tone}`}
+      title={label.hint}
+    >
+      <span class={`h-1.5 w-1.5 shrink-0 rounded-full ${dot}`} />
+      <span class="truncate">{label.text}</span>
     </span>
   );
 }

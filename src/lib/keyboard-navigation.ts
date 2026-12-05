@@ -7,6 +7,7 @@ export type FocusKind =
   | "search"
   | "inline-editor"
   | "group-menu"
+  | "search-menu"
   | "shortcut-recording"
   | "textarea"
   | "select"
@@ -93,6 +94,7 @@ export function decideKeyAction(key: KeyFacts, nav: NavigationFacts): KeyAction 
   if (
     key.focus === "inline-editor" ||
     key.focus === "group-menu" ||
+    key.focus === "search-menu" ||
     key.focus === "shortcut-recording"
   ) {
     return { type: "ignore" };

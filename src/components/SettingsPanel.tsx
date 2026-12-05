@@ -1,7 +1,8 @@
-import { For, Show } from "solid-js";
+import { For, Show, type JSX } from "solid-js";
 import type { ConfigDirectoryInfo, Settings } from "../types";
 import { t } from "../lib/i18n";
 import { ShortcutInput } from "./ShortcutInput";
+import { Switch } from "./Switch";
 
 interface SettingsPanelProps {
   open: boolean;
@@ -33,7 +34,7 @@ export function SettingsPanel(props: SettingsPanelProps) {
   return (
     <Show when={props.open}>
       <div
-        class="fixed inset-0 z-scrim flex animate-fade-in justify-end rounded-window bg-scrim"
+        class="fixed inset-0 z-scrim flex animate-fade-in justify-end rounded-window bg-scrim backdrop-blur-[6px]"
         onClick={(event) => {
           // Clicking the scrim dismisses, matching the editor dialog and the
           // context menu. Only the scrim itself counts, not a click that
@@ -47,7 +48,7 @@ export function SettingsPanel(props: SettingsPanelProps) {
           role="dialog"
           aria-modal="true"
           aria-label={t("settings.title")}
-          class="flex h-full min-h-0 w-[340px] animate-slide-in flex-col overflow-hidden border-l border-line bg-raised shadow-overlay"
+          class="overlay-glass flex h-full min-h-0 w-[340px] animate-slide-in flex-col overflow-hidden border-l border-white/[0.06]"
         >
           <div class="flex items-center justify-between gap-3 border-b border-line px-4 py-3">
             <h2 class="text-title font-semibold text-fg">{t("settings.title")}</h2>
@@ -61,9 +62,12 @@ export function SettingsPanel(props: SettingsPanelProps) {
           </div>
 
           <div class="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto p-4">
-            <section class="flex flex-col">
-              <h3 class="mb-1 text-label font-medium text-fg">{t("settings.general")}</h3>
+            <section class="flex flex-col gap-2">
+              <h3 class="px-1 text-micro font-medium uppercase tracking-[0.1em] text-fg-subtle">
+                {t("settings.general")}
+              </h3>
 
+              <div class="rounded-panel bg-fill/40 px-3 inner-highlight">
               {/* Every one of these is filled by pressing the combination, not
                   by typing it: see ShortcutInput. */}
               <div class={`flex flex-col gap-1 ${ROW}`}>
@@ -107,20 +111,19 @@ export function SettingsPanel(props: SettingsPanelProps) {
                 onChange={props.onToggleCloseOnLaunch}
               />
 
-              <label class={`flex items-center justify-between gap-3 ${ROW}`}>
+              <div class={`flex items-center justify-between gap-3 ${ROW}`}>
                 <span class="min-w-0">
                   <span class="block text-label text-fg-muted">{t("settings.followPointer")}</span>
                   <span class="mt-0.5 block text-meta text-fg-subtle">
                     {t("settings.followPointerHint")}
                   </span>
                 </span>
-                <input
-                  type="checkbox"
+                <Switch
                   checked={props.settings.followCursorMonitor}
-                  onChange={(event) => props.onToggleFollowCursor(event.currentTarget.checked)}
-                  class="h-3.5 w-3.5 shrink-0 accent-signal"
+                  onChange={props.onToggleFollowCursor}
+                  label={t("settings.followPointer")}
                 />
-              </label>
+              </div>
 
               <div class={`flex items-center justify-between gap-3 ${ROW}`}>
                 <div class="min-w-0">
@@ -134,12 +137,14 @@ export function SettingsPanel(props: SettingsPanelProps) {
                     active={props.settings.displayMode === "grid"}
                     onClick={() => props.onSetDisplayMode("grid")}
                   >
+                    <GridIcon />
                     {t("settings.grid")}
                   </SegmentButton>
                   <SegmentButton
                     active={props.settings.displayMode === "list"}
                     onClick={() => props.onSetDisplayMode("list")}
                   >
+                    <ListIcon />
                     {t("settings.list")}
                   </SegmentButton>
                 </div>
@@ -168,12 +173,14 @@ export function SettingsPanel(props: SettingsPanelProps) {
                   </For>
                 </div>
               </div>
-
+              </div>
             </section>
 
-            <section class="flex flex-col">
-              <div class="mb-1 flex items-center justify-between gap-3">
-                <h3 class="text-label font-medium text-fg">{t("settings.configFolder")}</h3>
+            <section class="flex flex-col gap-2">
+              <div class="flex items-center justify-between gap-3 px-1">
+                <h3 class="text-micro font-medium uppercase tracking-[0.1em] text-fg-subtle">
+                  {t("settings.configFolder")}
+                </h3>
                 <span
                   class={`shrink-0 rounded-sharp border px-1.5 py-0.5 text-micro ${
                     props.configDirectory.usingCustomPath
@@ -187,53 +194,55 @@ export function SettingsPanel(props: SettingsPanelProps) {
                 </span>
               </div>
 
-              <div class="flex flex-col gap-2 border-b border-line py-2.5">
-                <p class="text-meta break-all text-fg-muted">
-                  {props.configDirectory.currentPath}
-                </p>
-                <div class="flex flex-wrap gap-1.5">
-                  <button
-                    type="button"
-                    onClick={props.onChooseConfigDirectory}
-                    class={GHOST_BUTTON}
-                  >
-                    {t("settings.chooseFolder")}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={props.onOpenConfigDirectory}
-                    class={GHOST_BUTTON}
-                  >
-                    {t("settings.openFolder")}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!props.configDirectory.usingCustomPath}
-                    onClick={props.onResetConfigDirectory}
-                    class={GHOST_BUTTON}
-                  >
-                    {t("settings.useDefault")}
-                  </button>
-                </div>
-              </div>
-
-              <div class="flex flex-col gap-2 border-b border-line py-2.5 last:border-b-0">
-                <p class="text-meta text-fg-subtle">
-                  {t("settings.exportHint")}
-                </p>
-                <div class="flex flex-wrap gap-1.5">
-                  <button type="button" onClick={props.onExportConfig} class={GHOST_BUTTON}>
-                    {t("settings.exportConfig")}
-                  </button>
-                  <button type="button" onClick={props.onImportConfig} class={GHOST_BUTTON}>
-                    {t("settings.importConfig")}
-                  </button>
-                </div>
-                <Show when={props.configDirectory.usingCustomPath}>
-                  <p class="text-meta break-all text-fg-faint">
-                    {t("settings.defaultPath", { path: props.configDirectory.defaultPath })}
+              <div class="flex flex-col rounded-panel bg-fill/40 px-3 inner-highlight">
+                <div class="flex flex-col gap-2 border-b border-line py-2.5">
+                  <p class="text-meta break-all text-fg-muted">
+                    {props.configDirectory.currentPath}
                   </p>
-                </Show>
+                  <div class="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={props.onChooseConfigDirectory}
+                      class={GHOST_BUTTON}
+                    >
+                      {t("settings.chooseFolder")}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={props.onOpenConfigDirectory}
+                      class={GHOST_BUTTON}
+                    >
+                      {t("settings.openFolder")}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!props.configDirectory.usingCustomPath}
+                      onClick={props.onResetConfigDirectory}
+                      class={GHOST_BUTTON}
+                    >
+                      {t("settings.useDefault")}
+                    </button>
+                  </div>
+                </div>
+
+                <div class="flex flex-col gap-2 py-2.5 last:border-b-0">
+                  <p class="text-meta text-fg-subtle">
+                    {t("settings.exportHint")}
+                  </p>
+                  <div class="flex flex-wrap gap-1.5">
+                    <button type="button" onClick={props.onExportConfig} class={GHOST_BUTTON}>
+                      {t("settings.exportConfig")}
+                    </button>
+                    <button type="button" onClick={props.onImportConfig} class={GHOST_BUTTON}>
+                      {t("settings.importConfig")}
+                    </button>
+                  </div>
+                  <Show when={props.configDirectory.usingCustomPath}>
+                    <p class="text-meta break-all text-fg-faint">
+                      {t("settings.defaultPath", { path: props.configDirectory.defaultPath })}
+                    </p>
+                  </Show>
+                </div>
               </div>
             </section>
 
@@ -252,21 +261,16 @@ interface ToggleRowProps {
 
 function ToggleRow(props: ToggleRowProps) {
   return (
-    <label class={`flex items-center justify-between gap-3 ${ROW}`}>
+    <div class={`flex items-center justify-between gap-3 ${ROW}`}>
       <span class="text-label text-fg-muted">{props.label}</span>
-      <input
-        type="checkbox"
-        checked={props.checked}
-        onChange={(event) => props.onChange(event.currentTarget.checked)}
-        class="h-3.5 w-3.5 accent-signal"
-      />
-    </label>
+      <Switch checked={props.checked} onChange={props.onChange} label={props.label} />
+    </div>
   );
 }
 
 interface SegmentButtonProps {
   active: boolean;
-  children: string;
+  children: JSX.Element;
   onClick: () => void;
 }
 
@@ -275,13 +279,47 @@ function SegmentButton(props: SegmentButtonProps) {
     <button
       type="button"
       onClick={props.onClick}
-      class={`rounded-sharp px-2 py-1 text-meta transition-colors duration-100 ${
+      class={`inline-flex items-center gap-1.5 rounded-sharp px-2 py-1 text-meta surface-transition active:scale-[0.97] ${
         props.active
-          ? "bg-signal font-semibold text-canvas"
+          ? "bg-signal-soft font-semibold text-signal"
           : "text-fg-muted hover:bg-fill hover:text-fg"
       }`}
     >
       {props.children}
     </button>
+  );
+}
+
+function GridIcon() {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      class="h-3 w-3"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.5"
+      aria-hidden="true"
+    >
+      <rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1" />
+      <rect x="9" y="2.5" width="4.5" height="4.5" rx="1" />
+      <rect x="2.5" y="9" width="4.5" height="4.5" rx="1" />
+      <rect x="9" y="9" width="4.5" height="4.5" rx="1" />
+    </svg>
+  );
+}
+
+function ListIcon() {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      class="h-3 w-3"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.5"
+      stroke-linecap="round"
+      aria-hidden="true"
+    >
+      <path d="M2.5 4h11M2.5 8h11M2.5 12h11" />
+    </svg>
   );
 }

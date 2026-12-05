@@ -86,7 +86,7 @@ export function ShortcutInput(props: ShortcutInputProps) {
           props.onCommit(value);
         }}
         // The arrow rather than the caret: the field is not somewhere to type.
-        class="field-input cursor-default"
+        class={`field-input cursor-default ${listening() ? "recording-glow" : ""}`}
       />
       <Show when={refused()}>
         <span class="text-meta text-danger">{t("shortcut.needsCtrlAlt")}</span>

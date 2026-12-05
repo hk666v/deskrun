@@ -27,6 +27,9 @@ function focusKindFor(
   if (target?.closest("[data-group-menu]")) {
     return "group-menu";
   }
+  if (target?.closest("[data-search-menu]")) {
+    return "search-menu";
+  }
   if (target?.closest("[data-shortcut-recording]")) {
     return "shortcut-recording";
   }

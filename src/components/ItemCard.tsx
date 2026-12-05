@@ -157,7 +157,7 @@ export function ItemCard(props: ItemCardProps) {
     <Show when={props.groupLabel}>
       {(label) => (
         <span
-          class={`max-w-[140px] shrink-0 truncate rounded-sharp border border-line px-1.5 text-micro ${
+          class={`max-w-[140px] shrink-0 truncate rounded-full bg-fill px-1.5 py-0.5 text-micro ${
             props.subdued ? "text-fg-faint" : "text-fg-subtle"
           }`}
           title={label()}
@@ -198,12 +198,15 @@ export function ItemCard(props: ItemCardProps) {
 
   const iconTile = (size: "grid" | "list") => (
     <div
-      class={`flex shrink-0 items-center justify-center overflow-hidden rounded-sharp border surface-transition group-hover:scale-105 group-hover:shadow-[0_0_18px_-6px_var(--color-signal-glow)] ${
+      class={`relative flex shrink-0 items-center justify-center rounded-sharp border surface-transition group-hover:scale-105 group-hover:shadow-[0_0_18px_-6px_var(--tile-glow)] ${
+        props.active ? "shadow-[0_0_20px_-6px_var(--tile-glow)]" : ""
+      } ${
         props.subdued ? "opacity-60 group-hover:opacity-100" : ""
-      } ${size === "grid" ? "h-11 w-11" : "h-9 w-9 self-start"}`}
+      } ${size === "grid" ? "h-12 w-12" : "h-10 w-10 self-start"}`}
       style={{
-        "border-color": `color-mix(in srgb, ${KIND_TINT[props.item.kind]} 42%, transparent)`,
-        "background-image": `radial-gradient(circle at 50% 118%, color-mix(in srgb, ${KIND_TINT[props.item.kind]} 24%, transparent), transparent 70%), linear-gradient(to bottom, var(--color-fill), var(--color-inset))`,
+        "--tile-glow": `color-mix(in srgb, ${KIND_TINT[props.item.kind]} 55%, transparent)`,
+        "border-color": `color-mix(in srgb, ${KIND_TINT[props.item.kind]} 34%, transparent)`,
+        "background-image": `radial-gradient(circle at 50% 118%, color-mix(in srgb, ${KIND_TINT[props.item.kind]} 20%, transparent), transparent 70%), linear-gradient(to bottom, var(--color-fill), var(--color-inset))`,
       }}
     >
       <Show
@@ -224,6 +227,12 @@ export function ItemCard(props: ItemCardProps) {
             class={size === "grid" ? "h-7 w-7 object-contain" : "h-6 w-6 object-contain"}
           />
         )}
+      </Show>
+
+      {/* Pinned items carry a lit dot on the icon itself: the card's top-right
+          corner is where a badge would fight the name for room. */}
+      <Show when={size === "grid" && props.item.isFavorite}>
+        <span class="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-signal shadow-[0_0_8px_var(--color-signal-glow)]" />
       </Show>
     </div>
   );
@@ -254,18 +263,18 @@ export function ItemCard(props: ItemCardProps) {
           onDrop={props.onDrop}
           data-item-id={props.item.id}
           aria-haspopup="menu"
-          class={`group relative grid min-h-[124px] w-full min-w-0 grid-rows-[auto_minmax(0,1fr)] gap-3 overflow-hidden rounded-sharp border bg-raised px-3.5 py-4 text-left surface-transition hover:-translate-y-0.5 ${
+          class={`group relative grid min-h-[128px] w-full min-w-0 grid-rows-[auto_minmax(0,1fr)] gap-3 overflow-hidden rounded-sharp border border-transparent bg-raised px-4 py-4 text-left surface-transition inner-highlight hover:-translate-y-0.5 hover:bg-raised-hover ${
             props.active
               ? props.live
-                ? "border-signal-line shadow-select hover:bg-raised-hover"
-                : "border-[color-mix(in_srgb,var(--color-signal-line)_45%,transparent)] hover:bg-raised-hover"
-              : "border-line hover:border-line-strong hover:bg-raised-hover"
+                ? "border-signal-line shadow-select -translate-y-0.5"
+                : "border-[color-mix(in_srgb,var(--color-signal-line)_45%,transparent)]"
+              : "hover:shadow-float"
           } ${stateClass()}`}
           style={{ "--row-delay": rowDelay() }}
         >
           {overlays()}
 
-          <div class="grid min-w-0 grid-cols-[44px_minmax(0,1fr)] items-start gap-3">
+          <div class="grid min-w-0 grid-cols-[48px_minmax(0,1fr)] items-start gap-3">
             {iconTile("grid")}
 
             <div class="flex min-h-11 min-w-0 flex-col items-start justify-center gap-2">
@@ -278,7 +287,7 @@ export function ItemCard(props: ItemCardProps) {
             </div>
           </div>
 
-          <div class="flex min-h-0 min-w-0 flex-col gap-1.5 border-l border-line pl-2">
+          <div class="flex min-h-0 min-w-0 flex-col gap-1.5 rounded-sharp bg-inset/70 px-2 py-1.5">
             <div class="block min-w-0 max-w-full truncate font-mono text-data text-fg-subtle transition-colors group-hover:text-fg-muted">
               <Highlighted text={targetValue()} query={props.query} />
             </div>
@@ -314,9 +323,9 @@ export function ItemCard(props: ItemCardProps) {
         onDrop={props.onDrop}
         data-item-id={props.item.id}
         aria-haspopup="menu"
-        class={`group relative grid w-full min-w-0 grid-cols-[36px_minmax(0,1fr)_72px] items-stretch gap-3 row-rule border-b px-3 py-3 text-left surface-transition last:border-b-0 ${
-          hasNote() ? "min-h-[72px]" : "min-h-[56px]"
-        } ${props.active ? "bg-fill-strong" : "hover:bg-fill"} ${stateClass()}`}
+        class={`group relative grid w-full min-w-0 grid-cols-[40px_minmax(0,1fr)_72px] items-stretch gap-3 row-rule border-b px-4 py-3 text-left surface-transition last:border-b-0 ${
+          hasNote() ? "min-h-[72px]" : "min-h-[64px]"
+        } ${props.active ? "" : "hover:bg-fill"} ${stateClass()}`}
         style={{ "--row-delay": rowDelay() }}
       >
         {overlays()}

@@ -3,6 +3,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import type { Group, LaunchItem } from "../types";
 import { flattenGroups } from "../lib/group-tree";
 import { t } from "../lib/i18n";
+import { Switch } from "./Switch";
 
 interface ItemEditorDialogProps {
   open: boolean;
@@ -144,7 +145,7 @@ export function ItemEditorDialog(props: ItemEditorDialogProps) {
   };
 
   const iconModeButtonClass = (active: boolean) =>
-    `rounded-sharp border px-3 py-1.5 text-label transition-colors duration-100 ${
+    `rounded-sharp border px-3 py-1.5 text-label surface-transition ${
       active
         ? "border-signal-line bg-signal-soft text-signal"
         : "border-line text-fg-muted hover:bg-fill hover:text-fg"
@@ -152,12 +153,12 @@ export function ItemEditorDialog(props: ItemEditorDialogProps) {
 
   return (
     <Show when={props.open}>
-      <div class="fixed inset-0 z-scrim flex animate-fade-in items-center justify-center rounded-window bg-scrim">
+      <div class="fixed inset-0 z-scrim flex animate-fade-in items-center justify-center rounded-window bg-scrim backdrop-blur-[6px]">
         <div
           role="dialog"
           aria-modal="true"
           aria-labelledby="item-editor-title"
-          class="flex max-h-[calc(100vh-32px)] w-[min(520px,calc(100vw-32px))] animate-pop-in flex-col overflow-hidden rounded-panel border border-line bg-raised shadow-overlay"
+          class="overlay-glass flex max-h-[calc(100vh-32px)] w-[min(520px,calc(100vw-32px))] animate-rise flex-col overflow-hidden rounded-panel"
         >
           <div class="flex items-start justify-between gap-4 border-b border-line px-4 py-3">
             <div class="min-w-0">
@@ -262,34 +263,32 @@ export function ItemEditorDialog(props: ItemEditorDialogProps) {
                   />
                 </Field>
 
-                <label class="flex items-center justify-between gap-3 rounded-sharp border border-line px-3 py-2 text-label text-fg-muted">
+                <div class="flex items-center justify-between gap-3 rounded-sharp border border-line px-3 py-2 text-label text-fg-muted">
                   <span>{t("editor.keepOpen")}</span>
-                  <input
-                    type="checkbox"
+                  <Switch
                     checked={keepOpen()}
-                    onChange={(event) => setKeepOpen(event.currentTarget.checked)}
-                    class="h-3.5 w-3.5 accent-signal"
+                    onChange={setKeepOpen}
+                    label={t("editor.keepOpen")}
                   />
-                </label>
+                </div>
               </>
             </Show>
 
             {/* Elevating a browser is meaningless, so URL items are left out. */}
             <Show when={props.mode !== "create-url" && props.item?.kind !== "url"}>
-              <label class="flex items-center justify-between gap-3 rounded-sharp border border-line px-3 py-2 text-label text-fg-muted">
+              <div class="flex items-center justify-between gap-3 rounded-sharp border border-line px-3 py-2 text-label text-fg-muted">
                 <span class="min-w-0">
                   {t("editor.runAsAdmin")}
                   <span class="mt-0.5 block text-meta text-fg-subtle">
                     {t("editor.runAsAdminHint")}
                   </span>
                 </span>
-                <input
-                  type="checkbox"
+                <Switch
                   checked={runAsAdmin()}
-                  onChange={(event) => setRunAsAdmin(event.currentTarget.checked)}
-                  class="h-3.5 w-3.5 shrink-0 accent-signal"
+                  onChange={setRunAsAdmin}
+                  label={t("editor.runAsAdmin")}
                 />
-              </label>
+              </div>
             </Show>
 
             <Field label={t("editor.group")}>

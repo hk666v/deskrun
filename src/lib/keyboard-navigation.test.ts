@@ -49,7 +49,12 @@ describe("decideKeyAction", () => {
   });
 
   it("stands down for editors and menus that own their keyboard", () => {
-    for (const focus of ["inline-editor", "group-menu", "shortcut-recording"] as const) {
+    for (const focus of [
+      "inline-editor",
+      "group-menu",
+      "search-menu",
+      "shortcut-recording",
+    ] as const) {
       expect(
         decideKeyAction(key({ key: "Escape", focus }), nav({ overlay: "editor" })),
       ).toEqual({ type: "ignore" });

@@ -28,6 +28,9 @@ interface ItemGridProps {
   onReorder: (fromId: string, toId: string) => void;
   onColumnsChange: (columns: number) => void;
   onRunQueryAction: (action: QueryAction) => void;
+  /// The empty state's two ways out: add something, or change where things go.
+  onAddApp: () => void;
+  onOpenSettings: () => void;
 }
 
 const QUERY_ACTION_TAG: Record<QueryAction["kind"], string> = {
@@ -151,36 +154,120 @@ export function ItemGrid(props: ItemGridProps) {
         : t("grid.sectionUnused");
 
   return (
-    <div class="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-panel border border-line bg-surface p-3">
+    <div class="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-panel bg-surface p-3 inner-highlight">
       <Show
         when={props.items.length > 0}
         fallback={
           <Show
             when={props.queryActions.length > 0}
             fallback={
-              <div class="flex h-full min-h-[200px] flex-col items-center justify-center gap-2 rounded-panel border border-dashed border-line text-center">
-                <p class="text-title font-medium text-fg-muted">{emptyState().title}</p>
-                <p class="max-w-sm text-label text-fg-subtle">{emptyState().detail}</p>
+              <div class="relative flex h-full min-h-[200px] flex-col items-center justify-center gap-2 rounded-panel text-center">
+                <div class="pointer-events-none absolute inset-0 empty-halo" />
+                <div class="relative flex h-11 w-11 items-center justify-center rounded-full border border-line bg-fill text-fg-subtle">
+                  <Show
+                    when={props.query.trim().length > 0}
+                    fallback={
+                      <svg
+                        viewBox="0 0 24 24"
+                        class="h-5 w-5"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="1.5"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        aria-hidden="true"
+                      >
+                        <rect x="3.5" y="3.5" width="7" height="7" rx="1.5" />
+                        <rect x="13.5" y="3.5" width="7" height="7" rx="1.5" />
+                        <rect x="3.5" y="13.5" width="7" height="7" rx="1.5" />
+                        <path d="M17 13.5v7M13.5 17h7" />
+                      </svg>
+                    }
+                  >
+                    <svg
+                      viewBox="0 0 24 24"
+                      class="h-5 w-5"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.5"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      aria-hidden="true"
+                    >
+                      <circle cx="11" cy="11" r="6.5" />
+                      <path d="m16 16 4.5 4.5" />
+                    </svg>
+                  </Show>
+                </div>
+                <p class="relative mt-1 text-title font-medium text-fg-muted">
+                  {emptyState().title}
+                </p>
+                <p class="relative max-w-[360px] text-label text-fg-subtle">
+                  {emptyState().detail}
+                </p>
+                <Show when={props.query.trim().length === 0}>
+                  <div class="relative mt-2 flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={props.onAddApp}
+                      class="inline-flex items-center gap-1.5 rounded-sharp border border-signal-line bg-signal-soft px-3 py-1.5 text-label text-signal surface-transition hover:bg-fill active:scale-[0.98]"
+                    >
+                      <svg
+                        viewBox="0 0 16 16"
+                        class="h-3 w-3"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="1.8"
+                        stroke-linecap="round"
+                        aria-hidden="true"
+                      >
+                        <path d="M8 3v10M3 8h10" />
+                      </svg>
+                      {t("grid.emptyAddApp")}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={props.onOpenSettings}
+                      class="inline-flex items-center gap-1.5 rounded-sharp border border-line px-3 py-1.5 text-label text-fg-muted surface-transition hover:bg-fill hover:text-fg active:scale-[0.98]"
+                    >
+                      <svg
+                        viewBox="0 0 16 16"
+                        class="h-3 w-3"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="1.5"
+                        stroke-linecap="round"
+                        aria-hidden="true"
+                      >
+                        <path d="M2.5 5h11M2.5 11h11" />
+                        <circle cx="6" cy="5" r="1.4" />
+                        <circle cx="10" cy="11" r="1.4" />
+                      </svg>
+                      {t("grid.emptySettings")}
+                    </button>
+                  </div>
+                </Show>
               </div>
             }
           >
-            <div class="flex h-full min-h-[200px] flex-col items-center justify-center gap-3">
-              <p class="text-label text-fg-subtle">
+            <div class="relative flex h-full min-h-[200px] flex-col items-center justify-center gap-3">
+              <div class="pointer-events-none absolute inset-0 empty-halo" />
+              <p class="relative text-label text-fg-subtle">
                 {t("grid.noLibraryMatch", { query: props.query.trim() })}
               </p>
-              <div class="flex w-full max-w-md flex-col gap-1.5">
+              <div class="relative flex w-full max-w-md flex-col gap-1.5">
                 <For each={props.queryActions}>
                   {(action, index) => (
                     <button
                       type="button"
                       onClick={() => props.onRunQueryAction(action)}
-                      class={`grid grid-cols-[26px_minmax(0,1fr)_auto] items-center gap-3 rounded-sharp border px-3 py-2 text-left transition-colors duration-100 ${
+                      class={`grid grid-cols-[26px_minmax(0,1fr)_auto] items-center gap-3 rounded-sharp border px-3 py-2 text-left surface-transition ${
                         index() === 0
-                          ? "border-signal-line bg-fill-strong"
+                          ? "border-signal-line bg-fill shadow-[0_8px_24px_-16px_var(--color-signal-glow)]"
                           : "border-line hover:bg-fill"
                       }`}
                     >
-                      <span class="flex h-6 w-6 items-center justify-center rounded-sharp border border-line bg-inset font-mono text-micro text-fg-subtle">
+                      <span class="flex h-6 w-6 items-center justify-center rounded-sharp border border-line bg-inset font-mono text-micro text-fg-subtle inner-highlight">
                         {QUERY_ACTION_TAG[action.kind]}
                       </span>
                       <span class="min-w-0">
@@ -212,7 +299,7 @@ export function ItemGrid(props: ItemGridProps) {
               class={
                 props.viewMode === "list"
                   ? "flex min-h-0 flex-1 flex-col items-stretch overflow-y-auto overscroll-contain pr-2 [scrollbar-gutter:stable]"
-                  : "grid min-h-0 flex-1 content-start items-stretch gap-2 overflow-y-auto overscroll-contain pr-2 [scrollbar-gutter:stable]"
+                  : "grid min-h-0 flex-1 content-start items-stretch gap-3 overflow-y-auto overscroll-contain pr-2 [scrollbar-gutter:stable]"
               }
               style={
                 props.viewMode === "grid"
@@ -246,7 +333,9 @@ export function ItemGrid(props: ItemGridProps) {
                           : "bg-line-strong"
                       }`}
                     />
-                    <div class="text-meta font-medium text-fg-muted">{sectionTitle(section.id)}</div>
+                    <div class="text-micro font-medium uppercase tracking-[0.1em] text-fg-subtle">
+                      {sectionTitle(section.id)}
+                    </div>
                     <div class="h-px flex-1 bg-gradient-to-r from-line to-transparent" />
                   </div>
                   <div class="flex flex-col">
