@@ -1,6 +1,7 @@
 import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
 import type { LaunchItem } from "../types";
 import { itemLocation } from "../lib/location";
+import { t } from "../lib/i18n";
 
 interface ItemContextMenuProps {
   item: LaunchItem | null;
@@ -48,12 +49,12 @@ export function ItemContextMenu(props: ItemContextMenuProps) {
       list.push({ ...entry, dividerBefore });
 
     // Use it, organize it, work with what it points at, change it, destroy it.
-    add({ key: "launch", label: "Launch", run: () => props.onLaunch(target) });
+    add({ key: "launch", label: t("menu.launch"), run: () => props.onLaunch(target) });
     // Elevating a browser is meaningless, so it is not offered.
     if (target.kind !== "url") {
       add({
         key: "admin",
-        label: "Run as administrator",
+        label: t("menu.runAsAdmin"),
         run: () => props.onLaunchAsAdmin(target),
       });
     }
@@ -61,18 +62,18 @@ export function ItemContextMenu(props: ItemContextMenuProps) {
     add(
       {
         key: "pin",
-        label: target.isFavorite ? "Unpin" : "Pin",
+        label: target.isFavorite ? t("menu.unpin") : t("menu.pin"),
         run: () => props.onToggleFavorite(target),
       },
       true,
     );
-    add({ key: "duplicate", label: "Duplicate", run: () => props.onDuplicate(target) });
+    add({ key: "duplicate", label: t("menu.duplicate"), run: () => props.onDuplicate(target) });
 
     const work: MenuEntry[] = [];
     if (target.kind === "command") {
       work.push({
         key: "copy",
-        label: "Copy Command",
+        label: t("menu.copyCommand"),
         run: () => props.onCopyCommand(target),
       });
     }
@@ -81,15 +82,15 @@ export function ItemContextMenu(props: ItemContextMenuProps) {
     if (itemLocation(target) !== null) {
       work.push({
         key: "reveal",
-        label: "Open location",
+        label: t("menu.openLocation"),
         run: () => props.onRevealLocation(target),
       });
     }
-    work.push({ key: "edit", label: "Edit", run: () => props.onEdit(target) });
+    work.push({ key: "edit", label: t("menu.edit"), run: () => props.onEdit(target) });
     work.forEach((entry, index) => add(entry, index === 0));
 
     add(
-      { key: "delete", label: "Delete", danger: true, run: () => props.onDelete(target) },
+      { key: "delete", label: t("menu.delete"), danger: true, run: () => props.onDelete(target) },
       true,
     );
 
@@ -138,7 +139,7 @@ export function ItemContextMenu(props: ItemContextMenuProps) {
         ref={menuRef}
         role="menu"
         tabIndex={-1}
-        aria-label="Item actions"
+        aria-label={t("menu.itemActions")}
         aria-activedescendant={activeEntry() ? menuItemId(activeEntry().key) : undefined}
         onKeyDown={(event) => {
           if (event.key === "ArrowDown") {

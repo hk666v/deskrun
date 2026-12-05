@@ -1,7 +1,8 @@
 import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
 import type { LaunchItem } from "../types";
 import type { QueryAction } from "../lib/query-actions";
-import { groupItems } from "../lib/item-order";
+import { groupItems, type ItemSectionId } from "../lib/item-order";
+import { t } from "../lib/i18n";
 import { ItemCard } from "./ItemCard";
 
 interface ItemGridProps {
@@ -117,31 +118,37 @@ export function ItemGrid(props: ItemGridProps) {
   const emptyState = () => {
     if (props.query.trim().length > 0) {
       return {
-        title: "No matches",
-        detail: `Nothing here matches “${props.query.trim()}”. Try a shorter term, or clear the search to see everything.`,
+        title: t("grid.noMatches"),
+        detail: t("grid.noMatchesDetail", { query: props.query.trim() }),
       };
     }
 
     if (props.viewId === "__favorites__") {
       return {
-        title: "Nothing pinned yet",
-        detail: "Right-click any item and choose Pin to keep it in this view.",
+        title: t("grid.nothingPinned"),
+        detail: t("grid.nothingPinnedDetail"),
       };
     }
 
     if (props.viewId === "__recent__") {
       return {
-        title: "Nothing launched yet",
-        detail: "Items you run will appear here, most recent first.",
+        title: t("grid.nothingLaunched"),
+        detail: t("grid.nothingLaunchedDetail"),
       };
     }
 
     return {
-      title: "No launch items yet",
-      detail:
-        "Add `.exe`, `.lnk`, folders, URLs, or CMD commands from the top bar, or drop files directly into the window.",
+      title: t("grid.noItems"),
+      detail: t("grid.noItemsDetail"),
     };
   };
+
+  const sectionTitle = (id: ItemSectionId) =>
+    id === "pinned"
+      ? t("grid.sectionPinned")
+      : id === "recent"
+        ? t("grid.sectionRecent")
+        : t("grid.sectionUnused");
 
   return (
     <div class="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-panel border border-line bg-surface p-3">
@@ -159,7 +166,7 @@ export function ItemGrid(props: ItemGridProps) {
           >
             <div class="flex h-full min-h-[200px] flex-col items-center justify-center gap-3">
               <p class="text-label text-fg-subtle">
-                Nothing in your library matches “{props.query.trim()}”
+                {t("grid.noLibraryMatch", { query: props.query.trim() })}
               </p>
               <div class="flex w-full max-w-md flex-col gap-1.5">
                 <For each={props.queryActions}>
@@ -186,7 +193,7 @@ export function ItemGrid(props: ItemGridProps) {
                       </span>
                       <Show when={index() === 0}>
                         <span class="shrink-0 font-mono text-micro text-fg-faint">
-                          ENTER
+                          {t("grid.enterTag")}
                         </span>
                       </Show>
                     </button>
@@ -239,7 +246,7 @@ export function ItemGrid(props: ItemGridProps) {
                           : "bg-line-strong"
                       }`}
                     />
-                    <div class="text-meta font-medium text-fg-muted">{section.title}</div>
+                    <div class="text-meta font-medium text-fg-muted">{sectionTitle(section.id)}</div>
                     <div class="h-px flex-1 bg-gradient-to-r from-line to-transparent" />
                   </div>
                   <div class="flex flex-col">

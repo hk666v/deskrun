@@ -1,5 +1,6 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { createEffect, createSignal, onCleanup, onMount, type JSX } from "solid-js";
+import { t } from "../lib/i18n";
 
 /// Matches the directions `startResizeDragging` accepts. The package declares
 /// this union but does not export it, so it is repeated here.
@@ -113,9 +114,9 @@ export function LauncherShell(props: LauncherShellProps) {
         {props.dragging && (
           <div class="pointer-events-none absolute inset-0 z-scrim flex items-center justify-center rounded-window border border-dashed border-line-strong bg-surface/95 text-center">
             <div>
-              <p class="text-title font-semibold">Drop files to add them</p>
+              <p class="text-title font-semibold">{t("shell.dropFiles")}</p>
               <p class="mt-2 text-label text-fg-muted">
-                Supports `.exe`, `.lnk`, and folders
+                {t("shell.dropHint")}
               </p>
             </div>
           </div>

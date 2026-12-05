@@ -1,4 +1,5 @@
 import type { Group } from "../types";
+import { t } from "./i18n";
 
 export const FAVORITES_VIEW_ID = "__favorites__";
 export const RECENT_VIEW_ID = "__recent__";
@@ -12,10 +13,10 @@ export const DISCOVERY_VIEW_ID = "__discovery__";
 /// here is one the keyboard cannot reach, which is why the labels live next to
 /// the ids rather than being spelled out again where the tabs are rendered.
 export const SYSTEM_VIEWS: Array<{ id: string | null; label: string }> = [
-  { id: null, label: "All Items" },
-  { id: FAVORITES_VIEW_ID, label: "Favorites" },
-  { id: RECENT_VIEW_ID, label: "Recent" },
-  { id: DISCOVERY_VIEW_ID, label: "Discovery" },
+  { id: null, label: t("view.allItems") },
+  { id: FAVORITES_VIEW_ID, label: t("view.favorites") },
+  { id: RECENT_VIEW_ID, label: t("view.recent") },
+  { id: DISCOVERY_VIEW_ID, label: t("view.discovery") },
 ];
 
 /// Every view in the order the tabs are drawn: the built-in ones, then the

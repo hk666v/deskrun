@@ -1,6 +1,7 @@
 import { For, Show, createEffect, createMemo } from "solid-js";
 import type { DiscoveryCandidate, DiscoveryScanOptions } from "../types";
 import { compactPath } from "../lib/paths";
+import { t } from "../lib/i18n";
 
 interface DiscoveryPanelProps {
   busy: boolean;
@@ -27,16 +28,16 @@ const MATCH_LABEL: Record<
   { text: string; hint: string }
 > = {
   high: {
-    text: "shortcut",
-    hint: "A shortcut Windows itself presents as a program.",
+    text: t("discovery.high"),
+    hint: t("discovery.highHint"),
   },
   medium: {
-    text: "declared",
-    hint: "Taken from the app's own install information.",
+    text: t("discovery.medium"),
+    hint: t("discovery.mediumHint"),
   },
   low: {
-    text: "guessed",
-    hint: "No direct evidence — picked out of the install folder. Worth checking the path before importing.",
+    text: t("discovery.low"),
+    hint: t("discovery.lowHint"),
   },
 };
 
@@ -106,21 +107,21 @@ export function DiscoveryPanel(props: DiscoveryPanelProps) {
 
   const emptyMessage = () => {
     if (props.candidates.length === 0) {
-      return "Run a scan to look through Start Menu shortcuts, desktop shortcuts, and installed app registry entries, then import the ones you want.";
+      return t("discovery.emptyScan");
     }
 
     const term = props.searchQuery.trim();
     if (term.length > 0) {
-      return `No discovered apps match “${term}”.`;
+      return t("discovery.noMatch", { query: term });
     }
 
-    return "Every discovered app is already in your library. Turn off “Hide existing” to see them.";
+    return t("discovery.allExisting");
   };
 
   return (
     <div class="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-panel border border-line bg-surface p-3">
       <div class="flex shrink-0 items-center justify-between gap-3 px-1">
-        <h2 class="text-title font-semibold text-fg">Find installed apps</h2>
+        <h2 class="text-title font-semibold text-fg">{t("discovery.title")}</h2>
 
         <div class="flex shrink-0 items-center gap-2">
           <button
@@ -129,7 +130,7 @@ export function DiscoveryPanel(props: DiscoveryPanelProps) {
             onClick={props.onScan}
             class="rounded-sharp border border-line px-3 py-1.5 text-label text-fg-muted transition-colors duration-100 hover:bg-fill hover:text-fg disabled:cursor-not-allowed disabled:opacity-45"
           >
-            {props.busy ? "Scanning…" : "Scan apps"}
+            {props.busy ? t("discovery.scanning") : t("discovery.scan")}
           </button>
 
           <button
@@ -138,7 +139,7 @@ export function DiscoveryPanel(props: DiscoveryPanelProps) {
             onClick={props.onImportSelected}
             class="rounded-sharp bg-signal px-3 py-1.5 text-label font-semibold text-canvas transition-opacity duration-100 hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
           >
-            Import selected ({importableCount()})
+            {t("discovery.importSelected", { count: importableCount() })}
           </button>
         </div>
       </div>
@@ -147,21 +148,21 @@ export function DiscoveryPanel(props: DiscoveryPanelProps) {
         {/* Plain toggles, not the accent: amber is reserved for selection and the
             one primary action, and three lit-up chips drowned out the button. */}
         <SourceChip
-          label="Start Menu"
+          label={t("discovery.startMenu")}
           checked={props.scanOptions.startMenu}
           onChange={(checked) =>
             props.onSetScanOptions({ ...props.scanOptions, startMenu: checked })
           }
         />
         <SourceChip
-          label="Desktop"
+          label={t("discovery.desktop")}
           checked={props.scanOptions.desktop}
           onChange={(checked) =>
             props.onSetScanOptions({ ...props.scanOptions, desktop: checked })
           }
         />
         <SourceChip
-          label="Registry"
+          label={t("discovery.registry")}
           checked={props.scanOptions.registry}
           onChange={(checked) =>
             props.onSetScanOptions({ ...props.scanOptions, registry: checked })
@@ -175,13 +176,13 @@ export function DiscoveryPanel(props: DiscoveryPanelProps) {
         <input
           value={props.searchQuery}
           onInput={(event) => props.onSearchQueryChange(event.currentTarget.value)}
-          aria-label="Filter discovered apps"
-          placeholder="Filter discovered apps"
+          aria-label={t("discovery.filterPlaceholder")}
+          placeholder={t("discovery.filterPlaceholder")}
           class="field-input min-w-[160px] flex-1"
         />
 
         <ToggleChip
-          label="Hide existing"
+          label={t("discovery.hideExisting")}
           checked={props.hideExisting}
           onChange={props.onSetHideExisting}
         />
@@ -198,12 +199,15 @@ export function DiscoveryPanel(props: DiscoveryPanelProps) {
             }
             class="h-3.5 w-3.5 accent-signal"
           />
-          <span>Select all</span>
+          <span>{t("discovery.selectAll")}</span>
         </label>
 
         <div
           class="shrink-0 font-mono text-meta text-fg-faint"
-          title={`${selectedVisibleCount()} of ${filteredCandidates().length} visible selected`}
+          title={t("discovery.selectedOfVisible", {
+            selected: selectedVisibleCount(),
+            visible: filteredCandidates().length,
+          })}
         >
           {selectedVisibleCount()}/{filteredCandidates().length}
         </div>
@@ -232,8 +236,8 @@ export function DiscoveryPanel(props: DiscoveryPanelProps) {
               class={`sticky top-0 z-sticky grid ${rowColumns} items-center gap-3 border-b border-line bg-surface px-2 py-1 text-micro text-fg-subtle`}
             >
               <div />
-              <div>Name</div>
-              <div>Match</div>
+              <div>{t("discovery.name")}</div>
+              <div>{t("discovery.match")}</div>
             </div>
             <For each={filteredCandidates()}>
               {(candidate) => (
@@ -262,7 +266,7 @@ export function DiscoveryPanel(props: DiscoveryPanelProps) {
                       </span>
                       <Show when={candidate.alreadyExists}>
                         <span class="shrink-0 text-micro text-fg-faint">
-                          already added
+                          {t("discovery.alreadyAdded")}
                         </span>
                       </Show>
                     </div>

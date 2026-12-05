@@ -1,4 +1,5 @@
 import type { JSX } from "solid-js";
+import { t } from "../lib/i18n";
 
 interface SearchBarProps {
   query: string;
@@ -31,8 +32,8 @@ export function SearchBar(props: SearchBarProps) {
         ref={props.inputRef}
         value={props.query}
         onInput={props.onInput}
-        aria-label="Search apps, folders, commands, or URLs"
-        placeholder="Search apps, folders, commands, or URLs"
+        aria-label={t("search.placeholder")}
+        placeholder={t("search.placeholder")}
         class="min-w-0 flex-1 bg-transparent text-title text-fg outline-none placeholder:text-fg-faint"
       />
 
@@ -44,14 +45,14 @@ export function SearchBar(props: SearchBarProps) {
       </div>
 
       <div class="flex shrink-0 items-center gap-1">
-        <ActionButton onClick={props.onAddApp}>+ App</ActionButton>
-        <ActionButton onClick={props.onAddFolder}>+ Folder</ActionButton>
-        <ActionButton onClick={props.onAddUrl}>+ URL</ActionButton>
-        <ActionButton onClick={props.onAddCommand}>+ CMD</ActionButton>
+        <ActionButton onClick={props.onAddApp}>{t("search.addApp")}</ActionButton>
+        <ActionButton onClick={props.onAddFolder}>{t("search.addFolder")}</ActionButton>
+        <ActionButton onClick={props.onAddUrl}>{t("search.addUrl")}</ActionButton>
+        <ActionButton onClick={props.onAddCommand}>{t("search.addCommand")}</ActionButton>
 
         <div class="mx-1 h-4 w-px bg-line" />
 
-        <ActionButton onClick={props.onOpenSettings}>Settings</ActionButton>
+        <ActionButton onClick={props.onOpenSettings}>{t("search.settings")}</ActionButton>
       </div>
     </div>
   );

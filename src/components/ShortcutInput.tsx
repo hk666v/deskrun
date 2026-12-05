@@ -1,4 +1,5 @@
 import { Show, createSignal } from "solid-js";
+import { t } from "../lib/i18n";
 import { describeShortcut, isUsableShortcut } from "../lib/shortcuts";
 
 interface ShortcutInputProps {
@@ -44,7 +45,7 @@ export function ShortcutInput(props: ShortcutInputProps) {
         // closing the settings drawer behind it.
         data-shortcut-recording={listening() ? "" : undefined}
         value={listening() ? "" : props.value}
-        placeholder={listening() ? "Press the combination" : ""}
+        placeholder={listening() ? t("shortcut.press") : ""}
         aria-label={props.label}
         // Clicking as well as focusing, because the field keeps the focus after
         // a combination is recorded and a second click fires no focus event.
@@ -88,7 +89,7 @@ export function ShortcutInput(props: ShortcutInputProps) {
         class="field-input cursor-default"
       />
       <Show when={refused()}>
-        <span class="text-meta text-danger">Needs Ctrl or Alt</span>
+        <span class="text-meta text-danger">{t("shortcut.needsCtrlAlt")}</span>
       </Show>
     </>
   );

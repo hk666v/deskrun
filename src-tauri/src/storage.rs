@@ -1038,13 +1038,7 @@ impl StorageState {
             *order += 1;
         }
 
-        self.items_data.items.sort_by(|left, right| {
-            left.group_id
-                .as_deref()
-                .cmp(&right.group_id.as_deref())
-                .then(left.sort_order.cmp(&right.sort_order))
-                .then(left.name.cmp(&right.name))
-        });
+        order_items(&mut self.items_data.items);
 
         let mut by_group: std::collections::BTreeMap<String, i32> =
             std::collections::BTreeMap::new();
@@ -1063,13 +1057,7 @@ impl StorageState {
 
     fn sorted_items(&self) -> Vec<LaunchItem> {
         let mut items = self.items_data.items.clone();
-        items.sort_by(|left, right| {
-            left.group_id
-                .as_deref()
-                .cmp(&right.group_id.as_deref())
-                .then(left.sort_order.cmp(&right.sort_order))
-                .then(left.name.cmp(&right.name))
-        });
+        order_items(&mut items);
         items
     }
 
@@ -1294,6 +1282,22 @@ fn normalize_group_name(value: &str) -> Result<String> {
 /// Walks the group tree depth first: a group, then the groups filed inside it,
 /// in the order they are shown. The sidebar draws whatever comes back in order
 /// and indents each group by how deep it is.
+/// The wire order the frontend receives: ungrouped items first, then each group
+/// in turn, and inside a group the stored order followed by the name.
+///
+/// This is the backend half of the display-order contract. The frontend's
+/// `compareItemsForView` in `src/lib/item-order.ts` mirrors it; both are checked
+/// against the same fixture, `src/lib/ordering-contract.json`.
+fn order_items(items: &mut [LaunchItem]) {
+    items.sort_by(|left, right| {
+        left.group_id
+            .as_deref()
+            .cmp(&right.group_id.as_deref())
+            .then(left.sort_order.cmp(&right.sort_order))
+            .then(left.name.cmp(&right.name))
+    });
+}
+
 fn flatten_groups(groups: &[Group]) -> Vec<Group> {
     let mut children: HashMap<Option<String>, Vec<&Group>> = HashMap::new();
     for group in groups {
@@ -1603,5 +1607,47 @@ mod tests {
             normalize_parent("b", Some("a".to_string()), &known, &parents),
             Some("a".to_string())
         );
+    }
+
+    /// The frontend pins the display order in `src/lib/item-order.contract.test.ts`
+    /// against this same fixture. Splitting the contract this way is the point:
+    /// a change to one side's rule fails here or there rather than at runtime.
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct OrderingContract {
+        groups: Vec<Group>,
+        expected_group_order: Vec<String>,
+        ordering_items: Vec<LaunchItem>,
+        expected_wire_order: Vec<String>,
+        expected_within_group: HashMap<String, Vec<String>>,
+    }
+
+    #[test]
+    fn ordering_contract_is_shared() {
+        let contract: OrderingContract =
+            serde_json::from_str(include_str!("../../src/lib/ordering-contract.json")).unwrap();
+
+        let flattened: Vec<String> = flatten_groups(&contract.groups)
+            .into_iter()
+            .map(|group| group.id)
+            .collect();
+        assert_eq!(flattened, contract.expected_group_order);
+
+        let mut items = contract.ordering_items.clone();
+        order_items(&mut items);
+        let wire: Vec<String> = items.into_iter().map(|item| item.name).collect();
+        assert_eq!(wire, contract.expected_wire_order);
+
+        for (group_id, expected) in &contract.expected_within_group {
+            let mut in_group: Vec<LaunchItem> = contract
+                .ordering_items
+                .iter()
+                .filter(|item| item.group_id.as_deref().unwrap_or("") == group_id)
+                .cloned()
+                .collect();
+            order_items(&mut in_group);
+            let names: Vec<String> = in_group.into_iter().map(|item| item.name).collect();
+            assert_eq!(&names, expected);
+        }
     }
 }

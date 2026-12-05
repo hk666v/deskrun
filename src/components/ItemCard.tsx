@@ -4,6 +4,7 @@ import { buildCommandPreview } from "../lib/command-preview";
 import { compactPath } from "../lib/paths";
 import { splitOnMatch } from "../lib/highlight";
 import { loadIcon } from "../lib/icon-cache";
+import { t } from "../lib/i18n";
 
 const FALLBACK_LABEL: Record<LaunchItem["kind"], string> = {
   exe: "EXE",
@@ -340,7 +341,7 @@ export function ItemCard(props: ItemCardProps) {
                 <Highlighted text={props.item.name} query={props.query} />
               </div>
               <Show when={props.item.isFavorite}>
-                <span class="sr-only">Pinned</span>
+                <span class="sr-only">{t("card.pinned")}</span>
                 <span class="h-1.5 w-1.5 shrink-0 rounded-full bg-signal" />
               </Show>
               {groupChip()}

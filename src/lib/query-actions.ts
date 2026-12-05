@@ -1,5 +1,6 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { copyText } from "./clipboard";
+import { t } from "./i18n";
 
 /// What the launcher offers when the query matches no item. Typing something and
 /// pressing Enter should never be a dead end.
@@ -142,9 +143,9 @@ export function buildQueryActions(term: string): QueryAction[] {
     actions.push({
       id: "open-url",
       kind: "url",
-      label: `Open ${url}`,
-      detail: "In your default browser",
-      done: `Opened ${url}`,
+      label: t("query.openUrl", { url }),
+      detail: t("query.openUrlDetail"),
+      done: t("query.openedUrl", { url }),
       run: () => openUrl(url),
     });
   }
@@ -154,9 +155,14 @@ export function buildQueryActions(term: string): QueryAction[] {
     actions.push({
       id: "convert-number",
       kind: "number",
-      label: `Copy ${number.counterpart}`,
-      detail: `dec ${number.decimal} · hex ${number.hex} · bin ${number.binary} · oct ${number.octal}`,
-      done: `Copied ${number.counterpart}`,
+      label: t("query.copyNumber", { value: number.counterpart }),
+      detail: t("query.numberDetail", {
+        decimal: number.decimal,
+        hex: number.hex,
+        binary: number.binary,
+        octal: number.octal,
+      }),
+      done: t("query.copiedNumber", { value: number.counterpart }),
       run: () => copyText(number.counterpart),
     });
   }
@@ -164,9 +170,9 @@ export function buildQueryActions(term: string): QueryAction[] {
   actions.push({
     id: "web-search",
     kind: "web",
-    label: `Search the web for “${text}”`,
-    detail: "In your default browser",
-    done: `Searched the web for “${text}”`,
+    label: t("query.webSearch", { query: text }),
+    detail: t("query.webSearchDetail"),
+    done: t("query.webSearched", { query: text }),
     run: () => openUrl(searchUrl(text)),
   });
 

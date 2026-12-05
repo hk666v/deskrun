@@ -1,10 +1,10 @@
 import type { LaunchItem } from "../types";
+import { FAVORITES_VIEW_ID, RECENT_VIEW_ID } from "./views";
 
 export type ItemSectionId = "pinned" | "recent" | "unused";
 
 export interface ItemSection {
   id: ItemSectionId;
-  title: string;
   items: LaunchItem[];
 }
 
@@ -20,10 +20,12 @@ export function groupItems(items: LaunchItem[]): ItemSection[] {
     (item) => !item.isFavorite && item.launchCount === 0 && item.lastLaunchedAt === null,
   );
 
+  // The heading is translated where it is drawn: this module stays free of the
+  // locale so it can be reasoned about (and tested) as pure ordering.
   return [
-    { id: "pinned", title: "Pinned", items: pinned },
-    { id: "recent", title: "Recent", items: recent },
-    { id: "unused", title: "Unused", items: unused },
+    { id: "pinned", items: pinned },
+    { id: "recent", items: recent },
+    { id: "unused", items: unused },
   ].filter((section) => section.items.length > 0) as ItemSection[];
 }
 
@@ -41,4 +43,35 @@ export function displayOrder(items: LaunchItem[], sectioned: boolean): LaunchIte
   }
 
   return groupItems(items).flatMap((section) => section.items);
+}
+
+/// The order a view shows when the search box is empty.
+///
+/// Recent and Favorites answer "what did I use" rather than "what did I file",
+/// so they lead with the last launch; a group keeps the user's own stored order.
+/// This mirrors the backend's `order_items` contract — see
+/// `ordering-contract.json` and the test of the same name in `storage.rs`.
+export function compareItemsForView(
+  left: LaunchItem,
+  right: LaunchItem,
+  view: string | null,
+): number {
+  if (view === RECENT_VIEW_ID) {
+    return (
+      (right.lastLaunchedAt ?? "").localeCompare(left.lastLaunchedAt ?? "") ||
+      right.launchCount - left.launchCount ||
+      left.name.localeCompare(right.name)
+    );
+  }
+  if (view === FAVORITES_VIEW_ID) {
+    return (
+      (right.lastLaunchedAt ?? "").localeCompare(left.lastLaunchedAt ?? "") ||
+      left.name.localeCompare(right.name)
+    );
+  }
+  return left.sortOrder - right.sortOrder || left.name.localeCompare(right.name);
+}
+
+export function sortItemsForView(items: LaunchItem[], view: string | null): LaunchItem[] {
+  return [...items].sort((left, right) => compareItemsForView(left, right, view));
 }

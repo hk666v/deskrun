@@ -1,10 +1,10 @@
-import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
 import type { Group } from "../types";
 import { SYSTEM_VIEWS } from "../lib/views";
-import { childrenOf, descendantIds, flattenGroups, type GroupRow } from "../lib/group-tree";
-
-/// Where a dragged group is about to land: beside another one, or inside it.
-type DropPlacement = "before" | "after" | "inside";
+import { childrenOf, flattenGroups, type GroupRow } from "../lib/group-tree";
+import { t } from "../lib/i18n";
+import { useGroupDrag, type DropPlacement } from "./useGroupDrag";
+import { useGroupMenu, type GroupMenuEntry } from "./useGroupMenu";
 
 interface GroupSidebarProps {
   groups: Group[];
@@ -43,13 +43,6 @@ interface GroupSidebarProps {
 }
 
 /// One entry of the group's context menu.
-interface GroupMenuEntry {
-  key: string;
-  label: string;
-  danger?: boolean;
-  run: () => void;
-}
-
 /// The views down the left, the groups underneath them, and the groups filed
 /// inside those.
 ///
@@ -58,19 +51,6 @@ interface GroupMenuEntry {
 /// to show them all in a row. It nests for the same reason — a group is a place
 /// to put things, and one of the things worth putting in it is another group.
 export function GroupSidebar(props: GroupSidebarProps) {
-  const [dragGroupId, setDragGroupId] = createSignal<string | null>(null);
-  const [dropTarget, setDropTarget] = createSignal<{
-    groupId: string;
-    placement: DropPlacement;
-  } | null>(null);
-  const [dragActive, setDragActive] = createSignal(false);
-  /// Set when a drag finishes. The click that follows a drag lands on the common
-  /// ancestor of the mousedown and mouseup targets, so it never reaches the
-  /// button below — waiting for it to clear would swallow an unrelated click
-  /// later on.
-  let suppressClickUntil = 0;
-  let pointerStart: { x: number; y: number } | null = null;
-  const rowRefs = new Map<string, HTMLDivElement>();
   /// Which group the inline editor is open under: `undefined` when it is closed,
   /// `null` for the top level.
   const [creatingIn, setCreatingIn] = createSignal<{ parentId: string | null } | null>(null);
@@ -80,9 +60,6 @@ export function GroupSidebar(props: GroupSidebarProps) {
   const [renamingId, setRenamingId] = createSignal<string | null>(null);
   const [renameDraft, setRenameDraft] = createSignal("");
   let renameInput: HTMLInputElement | undefined;
-  const [menu, setMenu] = createSignal<{ group: Group; x: number; y: number } | null>(null);
-  const [menuHighlight, setMenuHighlight] = createSignal(0);
-  let menuRef: HTMLDivElement | undefined;
 
   const isExpanded = (groupId: string) => props.isExpanded(groupId);
   const setExpanded = (groupId: string, expanded: boolean) =>
@@ -168,22 +145,22 @@ export function GroupSidebar(props: GroupSidebarProps) {
   /// is where the rest of them fit.
   const menuEntries = (group: Group): GroupMenuEntry[] => {
     const entries: GroupMenuEntry[] = [
-      { key: "inside", label: "New group inside", run: () => startCreate(group.id) },
-      { key: "rename", label: "Rename", run: () => startRename(group) },
+      { key: "inside", label: t("group.newInside"), run: () => startCreate(group.id) },
+      { key: "rename", label: t("group.rename"), run: () => startRename(group) },
     ];
 
     // Only worth offering to something that is not already at the top.
     if (group.parentId) {
       entries.push({
         key: "top",
-        label: "Move to top level",
+        label: t("group.moveToTop"),
         run: () => void props.onMoveGroup(group.id, null, null),
       });
     }
 
     entries.push({
       key: "delete",
-      label: "Delete",
+      label: t("common.delete"),
       danger: true,
       run: () => props.onDeleteGroup(group),
     });
@@ -191,155 +168,17 @@ export function GroupSidebar(props: GroupSidebarProps) {
     return entries;
   };
 
-  const openMenu = (group: Group, x: number, y: number) => {
-    setMenu({ group, x, y });
-    setMenuHighlight(0);
-  };
-
-  const runMenuEntry = (entry: GroupMenuEntry | undefined) => {
-    if (!entry) {
-      return;
-    }
-    setMenu(null);
-    // Hand the keyboard back first: an entry that opens a name field takes it
-    // again itself, and everything else leaves the caret where typing expects it.
-    props.onFocusSearch();
-    entry.run();
-  };
-
-  // The menu owns the keyboard while it is up, the way the item menu does.
-  createEffect(() => {
-    if (!menu() || !menuRef) {
-      return;
-    }
-
-    setMenuSize({ width: menuRef.offsetWidth, height: menuRef.offsetHeight });
-    menuRef.focus();
+  // The pointer side and the menu side each live in their own hook; this
+  // component is left with the tree it draws and the name editing on top of it.
+  const drag = useGroupDrag({
+    groups: () => props.groups,
+    setExpanded,
+    onMoveGroup: props.onMoveGroup,
   });
 
-  const [menuSize, setMenuSize] = createSignal({ width: 180, height: 160 });
-  const menuPosition = createMemo(() => {
-    const margin = 12;
-    const { width, height } = menuSize();
-    return {
-      left: Math.min(
-        Math.max(menu()?.x ?? margin, margin),
-        Math.max(margin, window.innerWidth - width - margin),
-      ),
-      top: Math.min(
-        Math.max(menu()?.y ?? margin, margin),
-        Math.max(margin, window.innerHeight - height - margin),
-      ),
-    };
-  });
-
-  const clearDragState = () => {
-    setDragGroupId(null);
-    setDropTarget(null);
-    setDragActive(false);
-    pointerStart = null;
-  };
-
-  /// Where a drop at this point would file the group: above the row, below it,
-  /// or inside it.
-  ///
-  /// The middle of a row means "inside", which is the only gesture that can say
-  /// so — dropping between two rows can mean either, and the edges are already
-  /// spoken for by "before" and "after".
-  const placementAt = (group: Group, rect: DOMRect, y: number): DropPlacement => {
-    const dragged = dragGroupId();
-    const offset = (y - rect.top) / rect.height;
-    const inside = dragged
-      ? !descendantIds(props.groups, dragged).includes(group.id) && group.id !== dragged
-      : false;
-
-    if (!inside) {
-      return offset < 0.5 ? "before" : "after";
-    }
-    if (offset < 0.3) {
-      return "before";
-    }
-    return offset > 0.7 ? "after" : "inside";
-  };
-
-  onMount(() => {
-    const resolveDropTarget = (x: number, y: number) => {
-      for (const group of props.groups) {
-        const element = rowRefs.get(group.id);
-        // A group inside a collapsed branch has no row in the document, so a
-        // drag cannot land somewhere the user cannot see.
-        if (!element?.isConnected) {
-          continue;
-        }
-
-        const rect = element.getBoundingClientRect();
-        const inside =
-          x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
-        if (inside) {
-          return {
-            groupId: group.id,
-            placement: placementAt(group, rect, y),
-          } as const;
-        }
-      }
-
-      return null;
-    };
-
-    const handleMouseMove = (event: MouseEvent) => {
-      if (!dragGroupId() || !pointerStart) {
-        return;
-      }
-
-      const deltaX = Math.abs(event.clientX - pointerStart.x);
-      const deltaY = Math.abs(event.clientY - pointerStart.y);
-      if (!dragActive() && (deltaX > 4 || deltaY > 4)) {
-        setDragActive(true);
-      }
-
-      if (!dragActive()) {
-        return;
-      }
-
-      const target = resolveDropTarget(event.clientX, event.clientY);
-      setDropTarget(target && target.groupId !== dragGroupId() ? target : null);
-    };
-
-    const handleMouseUp = async (event: MouseEvent) => {
-      const sourceId = dragGroupId();
-      const target = resolveDropTarget(event.clientX, event.clientY);
-
-      if (dragActive() && sourceId && target && target.groupId !== sourceId) {
-        const owner = props.groups.find((group) => group.id === target.groupId);
-        if (owner) {
-          suppressClickUntil = performance.now() + 250;
-          if (target.placement === "inside") {
-            await props.onMoveGroup(sourceId, owner.id, null);
-            // Dropping into a closed group would file it somewhere invisible.
-            setExpanded(owner.id, true);
-          } else {
-            const parentId = owner.parentId ?? null;
-            const siblings = childrenOf(props.groups, parentId);
-            const index = siblings.findIndex((group) => group.id === owner.id);
-            const beforeId =
-              target.placement === "before"
-                ? owner.id
-                : siblings[index + 1]?.id ?? null;
-            await props.onMoveGroup(sourceId, parentId, beforeId);
-          }
-        }
-      }
-
-      clearDragState();
-    };
-
-    window.addEventListener("mousemove", handleMouseMove, true);
-    window.addEventListener("mouseup", handleMouseUp, true);
-
-    onCleanup(() => {
-      window.removeEventListener("mousemove", handleMouseMove, true);
-      window.removeEventListener("mouseup", handleMouseUp, true);
-    });
+  const groupMenu = useGroupMenu({
+    buildEntries: menuEntries,
+    onFocusSearch: props.onFocusSearch,
   });
 
   // The group the user is looking at scrolls itself into view, and so does its
@@ -348,7 +187,7 @@ export function GroupSidebar(props: GroupSidebarProps) {
   createEffect(() => {
     const id = props.currentGroupId;
     if (id) {
-      rowRefs.get(id)?.scrollIntoView({ block: "nearest" });
+      drag.rowRefs.get(id)?.scrollIntoView({ block: "nearest" });
     }
   });
 
@@ -370,8 +209,8 @@ export function GroupSidebar(props: GroupSidebarProps) {
         }
       }}
       onBlur={cancelCreate}
-      placeholder="New group"
-      aria-label="New group name"
+      placeholder={t("group.newGroup")}
+      aria-label={t("group.newGroupName")}
       style={{ "margin-left": `${8 + depth * 12}px` }}
       class="my-0.5 h-7 w-[calc(100%-8px)] shrink-0 rounded-sharp border border-signal-line bg-inset px-2 text-label text-fg outline-none placeholder:text-fg-faint"
     />
@@ -380,7 +219,8 @@ export function GroupSidebar(props: GroupSidebarProps) {
   const dropLine = (groupId: string, placement: DropPlacement, side: "top" | "bottom") => (
     <div
       class={`pointer-events-none absolute inset-x-1 h-[2px] rounded-full bg-signal transition ${
-        dropTarget()?.groupId === groupId && dropTarget()?.placement === placement
+        drag.dropTarget()?.groupId === groupId &&
+        drag.dropTarget()?.placement === placement
           ? "opacity-100"
           : "opacity-0"
       } ${side === "top" ? "top-[-1px]" : "bottom-[-1px]"}`}
@@ -418,14 +258,17 @@ export function GroupSidebar(props: GroupSidebarProps) {
     return (
       <div
         ref={(element) => {
-          rowRefs.set(group.id, element);
+          drag.rowRefs.set(group.id, element);
         }}
         class={`group/row relative flex h-7 w-full shrink-0 items-center gap-1 rounded-sharp pr-1 transition-colors duration-100 ${
           active() ? "bg-fill-strong" : "hover:bg-fill"
         } ${
-          dragGroupId() === group.id && dragActive() ? "cursor-grabbing opacity-40" : "cursor-grab"
+          drag.dragGroupId() === group.id && drag.dragActive()
+            ? "cursor-grabbing opacity-40"
+            : "cursor-grab"
         } ${
-          dropTarget()?.groupId === group.id && dropTarget()?.placement === "inside"
+          drag.dropTarget()?.groupId === group.id &&
+          drag.dropTarget()?.placement === "inside"
             ? "ring-1 ring-signal-line"
             : ""
         }`}
@@ -437,14 +280,11 @@ export function GroupSidebar(props: GroupSidebarProps) {
           // Keeps the caret in the search field: a row that takes focus would
           // swallow everything typed next.
           event.preventDefault();
-          pointerStart = { x: event.clientX, y: event.clientY };
-          setDragGroupId(group.id);
-          setDropTarget(null);
-          setDragActive(false);
+          drag.beginDrag(group.id, event.clientX, event.clientY);
         }}
         onContextMenu={(event) => {
           event.preventDefault();
-          openMenu(group, event.clientX, event.clientY);
+          groupMenu.openMenu(group, event.clientX, event.clientY);
         }}
       >
         {dropLine(group.id, "before", "top")}
@@ -468,8 +308,12 @@ export function GroupSidebar(props: GroupSidebarProps) {
             // query they were typing.
             onMouseDown={(event) => event.preventDefault()}
             aria-expanded={isExpanded(group.id)}
-            aria-label={isExpanded(group.id) ? `Collapse ${group.name}` : `Expand ${group.name}`}
-            title={isExpanded(group.id) ? "Collapse" : "Expand"}
+            aria-label={
+              isExpanded(group.id)
+                ? t("group.collapseNamed", { name: group.name })
+                : t("group.expandNamed", { name: group.name })
+            }
+            title={isExpanded(group.id) ? t("group.collapse") : t("group.expand")}
             class="flex h-4 w-4 shrink-0 items-center justify-center rounded-sharp text-fg-faint transition-colors duration-100 hover:text-fg-muted"
           >
             <svg
@@ -496,7 +340,7 @@ export function GroupSidebar(props: GroupSidebarProps) {
               type="button"
               aria-current={active() ? "page" : undefined}
               onClick={(event) => {
-                if (performance.now() < suppressClickUntil) {
+                if (drag.isClickSuppressed()) {
                   event.preventDefault();
                   event.stopPropagation();
                   return;
@@ -527,7 +371,7 @@ export function GroupSidebar(props: GroupSidebarProps) {
               }
             }}
             onBlur={cancelRename}
-            aria-label={`Rename ${group.name}`}
+            aria-label={t("group.renameNamed", { name: group.name })}
             class="h-6 min-w-0 flex-1 rounded-sharp border border-signal-line bg-inset px-1 text-label text-fg outline-none"
           />
         </Show>
@@ -548,8 +392,8 @@ export function GroupSidebar(props: GroupSidebarProps) {
           // The name field this opens takes focus itself; this keeps the click
           // from taking it first and cancelling on the way through.
           onMouseDown={(event) => event.preventDefault()}
-          title={`New group inside ${group.name}`}
-          aria-label={`New group inside ${group.name}`}
+          title={t("group.newInsideNamed", { name: group.name })}
+          aria-label={t("group.newInsideNamed", { name: group.name })}
           class="flex h-4 w-4 shrink-0 items-center justify-center rounded-sharp text-fg-faint opacity-0 transition-opacity duration-100 group-hover/row:opacity-100 hover:text-fg-muted focus-visible:opacity-100"
         >
           <svg
@@ -586,7 +430,7 @@ export function GroupSidebar(props: GroupSidebarProps) {
 
   return (
     <nav
-      aria-label="Views and groups"
+      aria-label={t("group.viewsAndGroups")}
       // Above the shell's drag strip, which reaches across the top of the window
       // and would otherwise swallow the first row's clicks.
       class="relative z-chrome flex w-[168px] shrink-0 flex-col rounded-panel border border-line bg-surface p-2"
@@ -618,7 +462,7 @@ export function GroupSidebar(props: GroupSidebarProps) {
           <button
             type="button"
             onClick={() => startCreate(null)}
-            title="New group"
+            title={t("group.newGroup")}
             class="mt-2 flex h-7 shrink-0 items-center gap-2 rounded-sharp px-2 text-left text-label text-fg-subtle transition-colors duration-100 hover:bg-fill hover:text-fg-muted"
           >
             <svg
@@ -632,28 +476,27 @@ export function GroupSidebar(props: GroupSidebarProps) {
             >
               <path d="M8 3.5v9M3.5 8h9" />
             </svg>
-            <span class="truncate">New group</span>
+            <span class="truncate">{t("group.newGroup")}</span>
           </button>
         }
       >
         {editor(0)}
       </Show>
 
-      <Show when={menu()}>
+      <Show when={groupMenu.menu()}>
         {(state) => (
           <>
             <div
               class="fixed inset-0 z-scrim"
               onMouseDown={() => {
-                setMenu(null);
-                props.onFocusSearch();
+                groupMenu.closeMenu();
               }}
             />
             <div
-              ref={menuRef}
+              ref={groupMenu.setMenuRef}
               role="menu"
               tabIndex={-1}
-              aria-label="Group actions"
+              aria-label={t("group.actions")}
               // The app's key handler stands down for this, the way it does for
               // an inline editor: arrow keys and Escape belong to the menu.
               data-group-menu
@@ -661,25 +504,22 @@ export function GroupSidebar(props: GroupSidebarProps) {
                 const entries = menuEntries(state().group);
                 if (event.key === "ArrowDown") {
                   event.preventDefault();
-                  setMenuHighlight((current) => (current + 1) % entries.length);
+                  groupMenu.moveHighlight(1);
                 } else if (event.key === "ArrowUp") {
                   event.preventDefault();
-                  setMenuHighlight(
-                    (current) => (current - 1 + entries.length) % entries.length,
-                  );
+                  groupMenu.moveHighlight(-1);
                 } else if (event.key === "Enter") {
                   event.preventDefault();
-                  runMenuEntry(entries[menuHighlight()]);
+                  groupMenu.runMenuEntry(entries[groupMenu.menuHighlight()]);
                 } else if (event.key === "Escape") {
                   event.preventDefault();
-                  setMenu(null);
-                  props.onFocusSearch();
+                  groupMenu.closeMenu();
                 }
               }}
               class="fixed z-menu min-w-[180px] animate-pop-in overflow-hidden rounded-panel border border-line-strong bg-raised p-1 shadow-overlay outline-none"
               style={{
-                left: `${menuPosition().left}px`,
-                top: `${menuPosition().top}px`,
+                left: `${groupMenu.menuPosition().left}px`,
+                top: `${groupMenu.menuPosition().top}px`,
               }}
             >
               <For each={menuEntries(state().group)}>
@@ -688,14 +528,14 @@ export function GroupSidebar(props: GroupSidebarProps) {
                     type="button"
                     role="menuitem"
                     tabIndex={-1}
-                    onClick={() => runMenuEntry(entry)}
-                    onMouseEnter={() => setMenuHighlight(index())}
+                    onClick={() => groupMenu.runMenuEntry(entry)}
+                    onMouseEnter={() => groupMenu.setMenuHighlight(index())}
                     class={`flex w-full items-center rounded-sharp px-2 py-1.5 text-left text-label transition-colors duration-100 ${
                       entry.danger
                         ? "text-danger hover:bg-danger-soft"
                         : "text-fg-muted hover:text-fg"
                     } ${
-                      index() === menuHighlight()
+                      index() === groupMenu.menuHighlight()
                         ? entry.danger
                           ? "bg-danger-soft"
                           : "bg-fill"

@@ -12,7 +12,6 @@ import {
   getBootstrapData,
   hideMainWindow,
   importConfig,
-  importDiscoveryCandidates,
   importPaths,
   itemTargetGone,
   launchItem,
@@ -21,7 +20,6 @@ import {
   openConfigDirectory,
   renameGroup,
   reorderItems,
-  scanDiscoveryCandidates,
   setConfigDirectory,
   setCloseOnLaunch,
   setDisplayMode,
@@ -47,56 +45,26 @@ import { SettingsPanel } from "./components/SettingsPanel";
 import { copyText } from "./lib/clipboard";
 import { buildCommandPreview } from "./lib/command-preview";
 import { displayOrder } from "./lib/item-order";
-import {
-  childrenOf,
-  flattenGroups,
-  groupPathLabel,
-  subtreeIds,
-  subtreeSums,
-} from "./lib/group-tree";
-import { buildQueryActions, type QueryAction } from "./lib/query-actions";
+import { childrenOf, flattenGroups } from "./lib/group-tree";
+import type { QueryAction } from "./lib/query-actions";
+import { t } from "./lib/i18n";
 import {
   DISCOVERY_VIEW_ID,
   FAVORITES_VIEW_ID,
   RECENT_VIEW_ID,
   SYSTEM_VIEWS,
-  stepView,
 } from "./lib/views";
-import { matchesShortcut } from "./lib/shortcuts";
 import { revealItemLocation } from "./lib/location";
-import {
-  buildSearchIndexEntry,
-  calculateNormalizedSearchScore,
-  normalizeSearchValue,
-  rankSearchResults,
-  type SearchIndexEntry,
-} from "./lib/search";
 import type {
   ConfigDirectoryInfo,
-  DiscoveryCandidate,
-  DiscoveryScanOptions,
   Group,
   LaunchItem,
   Settings,
 } from "./types";
-
-type EditorState =
-  | { mode: "create-url"; item: null }
-  | { mode: "create-command"; item: null }
-  | { mode: "edit"; item: LaunchItem }
-  | null;
-
-type ContextMenuState = {
-  item: LaunchItem;
-  x: number;
-  y: number;
-} | null;
-
-type HoverPreviewState = {
-  item: LaunchItem;
-  x: number;
-  y: number;
-} | null;
+import { useDiscovery } from "./hooks/useDiscovery";
+import { useSearch } from "./hooks/useSearch";
+import { useOverlays } from "./hooks/useOverlays";
+import { useKeyboardNavigation } from "./hooks/useKeyboardNavigation";
 
 /// The panel's entrance state: hidden with the window, playing its entrance, or
 /// simply sitting there.
@@ -124,12 +92,6 @@ const DEFAULT_CONFIG_DIRECTORY: ConfigDirectoryInfo = {
   usingCustomPath: false,
 };
 
-const DEFAULT_DISCOVERY_SCAN_OPTIONS: DiscoveryScanOptions = {
-  startMenu: true,
-  desktop: true,
-  registry: true,
-};
-
 /// Turns anything a rejected `invoke` can throw into a line the user can read.
 /// Tauri rejects with the plain string the Rust side returned.
 function describeError(error: unknown) {
@@ -140,25 +102,6 @@ function describeError(error: unknown) {
     return error.message;
   }
   return String(error);
-}
-
-/// Whether left or right belongs to a text field's caret rather than to the
-/// launcher. The caret keeps the key while there is text on the side it would
-/// move towards, or while a selection is up; only a caret already sitting at
-/// that end of the field hands it over.
-function caretOwnsKey(target: HTMLElement | null, direction: "left" | "right") {
-  const field = target?.closest("input, textarea, [contenteditable='true']");
-  if (!field) {
-    return false;
-  }
-
-  if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) {
-    const start = field.selectionStart ?? 0;
-    const end = field.selectionEnd ?? 0;
-    return start !== end || (direction === "left" ? start > 0 : end < field.value.length);
-  }
-
-  return true;
 }
 
 function App() {
@@ -172,10 +115,6 @@ function App() {
   const [currentGroupId, setCurrentGroupId] = createSignal<string | null>(null);
   const [selectedItemId, setSelectedItemId] = createSignal<string | null>(null);
   const [gridColumns, setGridColumns] = createSignal(3);
-  const [editorState, setEditorState] = createSignal<EditorState>(null);
-  const [contextMenu, setContextMenu] = createSignal<ContextMenuState>(null);
-  const [hoverPreview, setHoverPreview] = createSignal<HoverPreviewState>(null);
-  const [settingsOpen, setSettingsOpen] = createSignal(false);
   const [dialogBusy, setDialogBusy] = createSignal(false);
   const [draggingExternal, setDraggingExternal] = createSignal(false);
   /// Which column the arrow keys are working in. The caret stays in the search
@@ -195,190 +134,9 @@ function App() {
   const [summonPhase, setSummonPhase] = createSignal<SummonPhase>("dormant");
   const [feedback, setFeedback] = createSignal("");
   const [startupWarning, setStartupWarning] = createSignal("");
-  /// Destructive actions queue here so they can be confirmed in the app rather
-  /// than through a native dialog, which would blur the window and hide it.
-  const [pendingAction, setPendingAction] = createSignal<{
-    message: string;
-    confirm: string;
-    action: () => Promise<void>;
-  } | null>(null);
-  const [discoveryBusy, setDiscoveryBusy] = createSignal(false);
-  const [discoveryError, setDiscoveryError] = createSignal("");
-  const [discoveryCandidates, setDiscoveryCandidates] = createSignal<DiscoveryCandidate[]>([]);
-  const [selectedDiscoveryIds, setSelectedDiscoveryIds] = createSignal<string[]>([]);
-  const [hideExistingDiscovery, setHideExistingDiscovery] = createSignal(true);
-  const [discoveryQuery, setDiscoveryQuery] = createSignal("");
-  const [discoveryScanOptions, setDiscoveryScanOptions] = createSignal<DiscoveryScanOptions>(
-    DEFAULT_DISCOVERY_SCAN_OPTIONS,
-  );
-  let hoverPreviewTimer: number | undefined;
-  let pendingHoverPreview: HoverPreviewState = null;
   let searchInput!: HTMLInputElement;
   let feedbackTimer: number | undefined;
   let summonTimer: number | undefined;
-
-  /// Pinyin conversion is the expensive part of indexing, and most item changes
-  /// — a launch, a pin — replace one object while the rest are untouched. The
-  /// cache keeps each entry keyed by the fields it was built from, so a new list
-  /// only pays for what actually changed.
-  const searchIndexCache = new Map<string, { source: string; entry: SearchIndexEntry }>();
-
-  const searchIndex = createMemo(() => {
-    const current = items();
-    const present = new Set(current.map((item) => item.id));
-    for (const id of searchIndexCache.keys()) {
-      if (!present.has(id)) {
-        searchIndexCache.delete(id);
-      }
-    }
-
-    return current.map((item) => {
-      const source = `${item.name}\u0000${item.note ?? ""}`;
-      const cached = searchIndexCache.get(item.id);
-      if (cached?.source === source) {
-        return { item, search: cached.entry };
-      }
-
-      const entry = buildSearchIndexEntry(item);
-      searchIndexCache.set(item.id, { source, entry });
-      return { item, search: entry };
-    });
-  });
-
-  const defaultItemSort = (left: LaunchItem, right: LaunchItem, view: string | null) => {
-    if (view === RECENT_VIEW_ID) {
-      return (
-        (right.lastLaunchedAt ?? "").localeCompare(left.lastLaunchedAt ?? "") ||
-        right.launchCount - left.launchCount ||
-        left.name.localeCompare(right.name)
-      );
-    }
-    if (view === FAVORITES_VIEW_ID) {
-      return (
-        (right.lastLaunchedAt ?? "").localeCompare(left.lastLaunchedAt ?? "") ||
-        left.name.localeCompare(right.name)
-      );
-    }
-    return left.sortOrder - right.sortOrder || left.name.localeCompare(right.name);
-  };
-
-  const visibleItems = createMemo(() => {
-    const term = query().trim();
-    const view = currentGroupId();
-
-    // A query is not confined to the view it was typed in. Typing is how the
-    // user says what they want, and what they want is usually something pinned
-    // or something they have run — the two bands `rankSearchResults` leads with.
-    // Browsing is the opposite question: with an empty box, "which view is this
-    // item in" is exactly what the user is asking, so the filter only applies
-    // then. Discovery keeps its own panel either way.
-    const browsing = term.length === 0;
-    // Normalized once for the whole list instead of once per item per field.
-    const normalizedTerm = browsing ? "" : normalizeSearchValue(term);
-
-    const entries = searchIndex()
-      .filter(({ item }) => {
-        if (!browsing) {
-          return view !== DISCOVERY_VIEW_ID;
-        }
-        if (view === FAVORITES_VIEW_ID) {
-          return item.isFavorite;
-        }
-        if (view === RECENT_VIEW_ID) {
-          return item.lastLaunchedAt !== null;
-        }
-        if (view === DISCOVERY_VIEW_ID) {
-          return false;
-        }
-        const scoped = visibleGroupIds();
-        return scoped ? item.groupId !== null && scoped.has(item.groupId) : true;
-      })
-      .map(({ item, search }) => ({
-        item,
-        score: browsing
-          ? 0
-          : calculateNormalizedSearchScore(search, item, normalizedTerm),
-      }))
-      // One scoring pass decides both the score and whether the row shows: a
-      // match is exactly a score above zero.
-      .filter(({ score }) => browsing || score > 0);
-
-    if (browsing) {
-      return entries
-        .sort((left, right) => defaultItemSort(left.item, right.item, view))
-        .map(({ item }) => item);
-    }
-
-    return rankSearchResults(entries).map(({ item }) => item);
-  });
-
-  /// Offered only when nothing matched, so a real item always wins over a guess
-  /// at what the query might mean.
-  const queryActions = createMemo(() =>
-    visibleItems().length === 0 && currentGroupId() !== DISCOVERY_VIEW_ID
-      ? buildQueryActions(query())
-      : [],
-  );
-
-  /// What each view holds, for the counts beside them in the sidebar. The same
-  /// conditions the view filters on, counted over everything rather than over
-  /// whatever the current query happens to match.
-  const viewCounts = createMemo(() => {
-    const all = items();
-    const counts = new Map<string | null, number>();
-    counts.set(null, all.length);
-    counts.set(FAVORITES_VIEW_ID, all.filter((item) => item.isFavorite).length);
-    counts.set(RECENT_VIEW_ID, all.filter((item) => item.lastLaunchedAt !== null).length);
-    counts.set(
-      DISCOVERY_VIEW_ID,
-      discoveryCandidates().filter((candidate) => !candidate.alreadyExists).length,
-    );
-    const currentGroups = groups();
-    const directCounts = new Map<string, number>();
-    for (const item of all) {
-      if (item.groupId !== null) {
-        directCounts.set(item.groupId, (directCounts.get(item.groupId) ?? 0) + 1);
-      }
-    }
-    // A group counts what selecting it shows: its own items and everything
-    // filed in the groups inside it.
-    const sums = subtreeSums(currentGroups, directCounts);
-    for (const group of currentGroups) {
-      counts.set(group.id, sums.get(group.id) ?? 0);
-    }
-    return counts;
-  });
-
-  /// The groups the current view shows. Selecting a group shows what is filed
-  /// in it *and* in the groups inside it, the way a folder shows what is in its
-  /// subfolders — which is the point of putting one group inside another.
-  const visibleGroupIds = createMemo(() => {
-    const view = currentGroupId();
-    if (!view || view === FAVORITES_VIEW_ID || view === RECENT_VIEW_ID || view === DISCOVERY_VIEW_ID) {
-      return null;
-    }
-    return new Set(subtreeIds(groups(), view));
-  });
-
-  /// The branch path of each group, for the chip an item row carries: an item
-  /// has to say which group it is in, and in a nested column the group's own
-  /// name does not say where it is.
-  const groupLabels = createMemo(() => {
-    const labels = new Map<string, string>();
-    for (const group of groups()) {
-      labels.set(group.id, groupPathLabel(groups(), group.id));
-    }
-    return labels;
-  });
-
-  const shouldSectionListItems = createMemo(
-    () =>
-      settings().displayMode === "list" &&
-      !query().trim() &&
-      currentGroupId() !== FAVORITES_VIEW_ID &&
-      currentGroupId() !== RECENT_VIEW_ID &&
-      currentGroupId() !== DISCOVERY_VIEW_ID,
-  );
 
   const isGroupExpanded = (groupId: string) => !collapsedGroups().has(groupId);
 
@@ -453,51 +211,9 @@ function App() {
     } catch (error) {
       // Nothing downstream can work without this data, so say so instead of
       // leaving the user staring at a permanently empty window.
-      setFeedback(`Could not load your launcher data: ${describeError(error)}`);
+      setFeedback(t("app.loadError", { error: describeError(error) }));
     }
   };
-
-  const hoverPreviewPosition = createMemo(() => {
-    const state = hoverPreview();
-    if (!state) {
-      return null;
-    }
-
-    const margin = 16;
-    // Proportional to the window so a 760px launcher does not get a preview
-    // covering most of itself.
-    const panelWidth = Math.min(420, Math.max(280, Math.round(window.innerWidth * 0.45)));
-    const panelHeight = 240;
-    const gap = 18;
-    const canPlaceRight = state.x + gap + panelWidth <= window.innerWidth - margin;
-    const left = canPlaceRight
-      ? state.x + gap
-      : Math.max(margin, state.x - gap - panelWidth);
-    const maxY = Math.max(margin, window.innerHeight - panelHeight - margin);
-    const top = Math.min(Math.max(state.y - 18, margin), maxY);
-    const arrowTop = Math.min(Math.max(state.y - top - 10, 18), panelHeight - 28);
-
-    return {
-      width: panelWidth,
-      left,
-      top,
-      side: canPlaceRight ? "right" : "left",
-      arrowTop,
-    };
-  });
-
-  const hoverPreviewDisplay = createMemo(() => {
-    const state = hoverPreview();
-    const position = hoverPreviewPosition();
-    if (!state || !position) {
-      return null;
-    }
-
-    return {
-      item: state.item,
-      ...position,
-    };
-  });
 
   /// Puts the caret back in the search field. Everything a pointer can click
   /// here is a way of choosing what to search, not a place to type: without
@@ -511,17 +227,71 @@ function App() {
     feedbackTimer = window.setTimeout(() => setFeedback(""), 2200);
   };
 
+  // The libraries and menus each own their slice of state; the app wires them
+  // to the commands and to what is on screen. The accessors are unpacked under
+  // the names the render already uses.
+  const {
+    editorState,
+    setEditorState,
+    contextMenu,
+    setContextMenu,
+    settingsOpen,
+    setSettingsOpen,
+    pendingAction,
+    setPendingAction,
+    hoverPreviewDisplay,
+    scheduleHoverPreview,
+    clearHoverPreview,
+  } = useOverlays();
+
+  const {
+    busy: discoveryBusy,
+    error: discoveryError,
+    candidates: discoveryCandidates,
+    selectedIds: selectedDiscoveryIds,
+    hideExisting: hideExistingDiscovery,
+    searchQuery: discoveryQuery,
+    scanOptions: discoveryScanOptions,
+    setSearchQuery: setDiscoveryQuery,
+    setHideExisting: setHideExistingDiscovery,
+    setScanOptions: setDiscoveryScanOptions,
+    scan: runDiscoveryScan,
+    importSelected: importSelectedDiscoveryItems,
+    toggleAllVisible: toggleAllDiscovered,
+    toggleSelected: toggleDiscovered,
+  } = useDiscovery({
+    notify,
+    currentGroupId,
+    setCurrentGroupId,
+    setItems,
+  });
+
+  const {
+    visibleItems,
+    queryActions,
+    viewCounts,
+    groupLabels,
+    shouldSectionListItems,
+  } = useSearch({
+    items,
+    groups,
+    query,
+    currentGroupId,
+    settings,
+    discoveryCandidates,
+  });
+
   /// Queues the in-app delete confirm. Only the wording differs between asking
   /// for a delete and finding that there is nothing left to launch; the action
   /// is the same one either way.
   const confirmDelete = (item: LaunchItem, message: string) => {
     setPendingAction({
       message,
-      confirm: "Delete",
+      confirm: t("common.delete"),
       action: async () => {
         await deleteItem(item.id);
         setItems((current) => current.filter((entry) => entry.id !== item.id));
-        notify("Launcher item removed");
+        notify(t("app.itemRemoved"));
       },
     });
   };
@@ -544,7 +314,7 @@ function App() {
     try {
       await action();
     } catch (error) {
-      notify(`${failureMessage}: ${describeError(error)}`);
+      notify(t("app.errorWith", { message: failureMessage, error: describeError(error) }));
     }
   };
 
@@ -554,7 +324,7 @@ function App() {
   const toggleSidebar = () =>
     run(async () => {
       setSettings(await setSidebarCollapsed(!settings().sidebarCollapsed));
-    }, "Could not change the sidebar");
+    }, t("app.sidebarError"));
 
   /// Runs an action that opens a native window or hands a folder to the shell.
   /// The WebView loses focus while that is on screen, and the focus handler
@@ -571,100 +341,16 @@ function App() {
     }
   };
 
-  const runDiscoveryScan = async () => {
-    setDiscoveryBusy(true);
-    setDiscoveryError("");
-    try {
-      const candidates = await scanDiscoveryCandidates(discoveryScanOptions());
-      setDiscoveryCandidates(candidates);
-      // Only what Windows itself presents as a program is pre-selected. Every
-      // registry entry is either declared by the vendor or inferred from a
-      // folder listing, and an inferred one can just as easily be a helper tool
-      // as the app — pre-selecting those is how a curated launcher becomes three
-      // hundred rows nobody asked for.
-      setSelectedDiscoveryIds(
-        candidates
-          .filter(
-            (candidate) => !candidate.alreadyExists && candidate.confidence === "high",
-          )
-          .map((candidate) => candidate.id),
-      );
-      if (currentGroupId() !== DISCOVERY_VIEW_ID) {
-        setCurrentGroupId(DISCOVERY_VIEW_ID);
-      }
-      notify(`Discovered ${candidates.length} app candidate(s)`);
-    } catch (error) {
-      const message =
-        error instanceof Error && error.message
-          ? error.message
-          : "Unable to scan apps right now.";
-      setDiscoveryError(message);
-      notify(message);
-    } finally {
-      setDiscoveryBusy(false);
-    }
-  };
-
-  const importDiscoveryPayload = async (
-    payload: Array<Pick<DiscoveryCandidate, "name" | "kind" | "target">>,
-    importedIds?: string[],
-  ) => {
-    setDiscoveryBusy(true);
-    setDiscoveryError("");
-    try {
-      const created = await importDiscoveryCandidates(payload);
-      if (created.length > 0) {
-        setItems((current) => [...current, ...created]);
-        if (importedIds && importedIds.length > 0) {
-          const selected = new Set(importedIds);
-          setDiscoveryCandidates((current) =>
-            current.map((candidate) =>
-              selected.has(candidate.id) ? { ...candidate, alreadyExists: true } : candidate,
-            ),
-          );
-          // The boxes would otherwise stay ticked on rows that are now disabled.
-          setSelectedDiscoveryIds([]);
-        }
-        notify(`Imported ${created.length} discovered app(s)`);
-      } else {
-        notify("No new discovered apps were imported");
-      }
-    } catch (error) {
-      const message =
-        error instanceof Error && error.message
-          ? error.message
-          : "Unable to import selected apps.";
-      setDiscoveryError(message);
-      notify(message);
-    } finally {
-      setDiscoveryBusy(false);
-    }
-  };
-
-  const importSelectedDiscoveryItems = async () => {
-    const selected = new Set(selectedDiscoveryIds());
-    const payload = discoveryCandidates()
-      .filter((candidate) => selected.has(candidate.id) && !candidate.alreadyExists)
-      .map(({ name, kind, target }) => ({ name, kind, target }));
-
-    if (payload.length === 0) {
-      notify("No new discovered apps were selected");
-      return;
-    }
-
-    await importDiscoveryPayload(payload, [...selected]);
-  };
-
   const importSelectedPaths = async (paths: string[]) => {
     const created = await importPaths(paths);
     if (created.length === 0) {
-      notify("No supported items were imported");
+      notify(t("app.noPathsImported"));
       return;
     }
 
     setItems((current) => [...current, ...created]);
     syncSelection(visibleItems());
-    notify(`Imported ${created.length} launcher item(s)`);
+    notify(t("app.importedPaths", { count: created.length }));
   };
 
   const handlePickApp = async () => {
@@ -681,7 +367,7 @@ function App() {
       } else if (typeof result === "string") {
         await importSelectedPaths([result]);
       }
-    }, "Could not add those items");
+    }, t("app.addItemsError"));
   };
 
   const handlePickFolder = async () => {
@@ -698,43 +384,16 @@ function App() {
       } else if (typeof result === "string") {
         await importSelectedPaths([result]);
       }
-    }, "Could not add that folder");
+    }, t("app.addFolderError"));
   };
 
   const performLaunch = async (item: LaunchItem) => {
     setContextMenu(null);
-    setHoverPreview(null);
+    clearHoverPreview();
     const launched = await launchItem(item.id);
     setItems((current) =>
       current.map((entry) => (entry.id === launched.id ? launched : entry)),
     );
-  };
-
-  const clearHoverPreview = () => {
-    window.clearTimeout(hoverPreviewTimer);
-    hoverPreviewTimer = undefined;
-    pendingHoverPreview = null;
-    setHoverPreview(null);
-  };
-
-  const scheduleHoverPreview = (item: LaunchItem, x: number, y: number) => {
-    const visible = hoverPreview();
-    if (visible?.item.id === item.id) {
-      setHoverPreview({ item, x, y });
-      return;
-    }
-
-    pendingHoverPreview = { item, x, y };
-    if (hoverPreviewTimer !== undefined) {
-      return;
-    }
-
-    hoverPreviewTimer = window.setTimeout(() => {
-      hoverPreviewTimer = undefined;
-      if (pendingHoverPreview) {
-        setHoverPreview(pendingHoverPreview);
-      }
-    }, 180);
   };
 
   // The preview is only ever up because the pointer is resting on a card, so it
@@ -762,12 +421,12 @@ function App() {
       if (await targetIsGone(item)) {
         confirmDelete(
           item,
-          `“${item.name}” points at something that is no longer there. Delete it?`,
+          t("app.targetGone", { name: item.name }),
         );
         return;
       }
 
-      notify(`Launch failed: ${describeError(error)}`);
+      notify(t("app.launchFailed", { error: describeError(error) }));
     }
   };
 
@@ -777,7 +436,7 @@ function App() {
     await run(async () => {
       await action.run();
       notify(action.done);
-    }, "Could not complete that");
+    }, t("app.actionFailed"));
     focusSearch();
   };
 
@@ -833,7 +492,7 @@ function App() {
     clearHoverPreview();
     // Confirmed in-app rather than through a native dialog, which would take
     // focus off the webview and make the launcher hide itself.
-    confirmDelete(item, `Delete “${item.name}”? This cannot be undone.`);
+    confirmDelete(item, t("app.deleteItemConfirm", { name: item.name }));
   };
 
   const handleCopyCommand = async (item: LaunchItem) => {
@@ -844,7 +503,7 @@ function App() {
     }
 
     await copyText(buildCommandPreview(item));
-    notify("Command copied");
+    notify(t("app.commandCopied"));
   };
 
   const handleToggleFavorite = async (item: LaunchItem) => {
@@ -855,8 +514,8 @@ function App() {
       setItems((current) =>
         current.map((entry) => (entry.id === updated.id ? updated : entry)),
       );
-      notify(updated.isFavorite ? "Pinned" : "Unpinned");
-    }, "Could not update the pin");
+      notify(updated.isFavorite ? t("app.pinned") : t("app.unpinned"));
+    }, t("app.pinError"));
   };
 
   /// Elevates for this one run regardless of the item's own setting, so a UAC
@@ -869,8 +528,8 @@ function App() {
       setItems((current) =>
         current.map((entry) => (entry.id === launched.id ? launched : entry)),
       );
-      notify(`Ran ${item.name} as administrator`);
-    }, "Could not run that as administrator");
+      notify(t("app.ranAsAdmin", { name: item.name }));
+    }, t("app.adminError"));
   };
 
   const handleDuplicate = async (item: LaunchItem) => {
@@ -879,8 +538,8 @@ function App() {
     await run(async () => {
       const copy = await duplicateItem(item.id);
       setItems((current) => [...current, copy]);
-      notify(`Duplicated as “${copy.name}”`);
-    }, "Could not duplicate that item");
+      notify(t("app.duplicated", { name: copy.name }));
+    }, t("app.duplicateError"));
   };
 
   /// Shows the item on disk — the containing folder with the file selected, or
@@ -890,12 +549,10 @@ function App() {
     clearHoverPreview();
     await run(
       () => revealItemLocation(item),
-      `Could not show ${item.name} on disk`,
+      t("app.revealError", { name: item.name }),
     );
   };
 
-  /// Reports whether the group was created so the tab strip's inline editor can
-  /// stay open when the name is rejected.
   /// Reports whether the group was created so the sidebar's inline editor can
   /// stay open when the name is rejected.
   const handleCreateGroup = async (
@@ -905,10 +562,10 @@ function App() {
     try {
       const group = await createGroup(name, parentId);
       setGroups((current) => [...current, group]);
-      notify(`Group “${group.name}” created`);
+      notify(t("app.groupCreated", { name: group.name }));
       return true;
     } catch (error) {
-      notify(`Could not create the group: ${describeError(error)}`);
+      notify(t("app.groupCreateError", { error: describeError(error) }));
       return false;
     }
   };
@@ -936,10 +593,10 @@ function App() {
   const handleRenameGroup = async (group: Group, name: string): Promise<boolean> => {
     try {
       setGroups(await renameGroup(group.id, name));
-      notify(`Group renamed to “${name}”`);
+      notify(t("app.groupRenamed", { name }));
       return true;
     } catch (error) {
-      notify(`Could not rename the group: ${describeError(error)}`);
+      notify(t("app.groupRenameError", { error: describeError(error) }));
       return false;
     }
   };
@@ -950,16 +607,19 @@ function App() {
     const nested = childrenOf(groups(), group.id).length;
     const affected = items().filter((item) => item.groupId === group.id).length;
     const consequences = [
-      affected > 0 ? `${affected} item(s) will move to Ungrouped` : "",
-      nested > 0 ? `${nested} group(s) inside it will move up a level` : "",
+      affected > 0 ? t("app.deleteGroupItems", { count: affected }) : "",
+      nested > 0 ? t("app.deleteGroupNested", { count: nested }) : "",
     ].filter(Boolean);
 
     setPendingAction({
       message:
         consequences.length > 0
-          ? `Delete the group “${group.name}”? ${consequences.join(", and ")}.`
-          : `Delete the group “${group.name}”?`,
-      confirm: "Delete group",
+          ? t("app.deleteGroupWith", {
+              name: group.name,
+              consequences: consequences.join(t("app.consequencesJoin")),
+            })
+          : t("app.deleteGroupPlain", { name: group.name }),
+      confirm: t("common.deleteGroup"),
       action: async () => {
         setGroups(await deleteGroup(group.id));
         setItems((current) =>
@@ -970,7 +630,7 @@ function App() {
         if (currentGroupId() === group.id) {
           setCurrentGroupId(null);
         }
-        notify("Group removed");
+        notify(t("app.groupRemoved"));
       },
     });
   };
@@ -985,94 +645,12 @@ function App() {
   ) => {
     await run(async () => {
       setGroups(await moveGroup(groupId, parentId, beforeId));
-    }, "Could not move the group");
+    }, t("app.moveGroupError"));
   };
 
-  const moveSelection = (delta: number) => {
-    if (currentGroupId() === DISCOVERY_VIEW_ID) {
-      return;
-    }
-
-    // The walk follows the order the items are drawn in, not the order they are
-    // stored in: the list is drawn in sections, and a favourite halfway down the
-    // stored order is drawn at the top, so the raw order skips it and comes back
-    // to it from the other end. See `displayOrder`.
-    const collection = displayOrder(visibleItems(), shouldSectionListItems());
-    if (collection.length === 0) {
-      return;
-    }
-
-    const currentIndex = collection.findIndex(
-      (item) => item.id === selectedItemId(),
-    );
-    const safeIndex = currentIndex < 0 ? 0 : currentIndex;
-    const nextIndex = Math.min(
-      collection.length - 1,
-      Math.max(0, safeIndex + delta),
-    );
-
-    setSelectedItemId(collection[nextIndex].id);
-  };
-
-  /// A vertical move has to jump exactly one rendered row, which is however many
-  /// columns the grid actually has at the current window width.
-  const verticalStep = (delta: number) =>
-    settings().displayMode === "list" ? delta : delta * gridColumns();
-
-  /// Whether the selected card has nothing beside it in that direction. Every
-  /// row of a list is the whole width, so there left and right leave for the
-  /// column straight away; a grid gives them a row to walk first.
-  const atGridEdge = (delta: number) => {
-    if (settings().displayMode === "list") {
-      return true;
-    }
-
-    const collection = displayOrder(visibleItems(), shouldSectionListItems());
-    const index = collection.findIndex((item) => item.id === selectedItemId());
-    if (index < 0) {
-      return true;
-    }
-
-    const columns = Math.max(1, gridColumns());
-    return delta > 0
-      ? (index + 1) % columns === 0 || index === collection.length - 1
-      : index % columns === 0;
-  };
-
-  /// Up and down walk whichever column the cursor is in: in the group column
-  /// they switch the view, in the results they move the selection one rendered
-  /// row. Tab is the same walk, so it lives here beside the arrows.
-  const stepVertical = (delta: number) => {
-    if (pane() === "groups") {
-      setCurrentGroupId(stepView(viewSteps(), currentGroupId(), delta));
-      return;
-    }
-
-    moveSelection(verticalStep(delta));
-  };
-
-  /// Left and right move between the two columns. Inside the results they first
-  /// walk along the row of cards, and only leave for the sidebar once there is
-  /// nothing beside the selected one — the same way the eye reads the layout.
-  const stepSideways = (delta: number) => {
-    if (pane() === "groups") {
-      // The column is on the left, so the way out of it is to the right.
-      if (delta > 0) {
-        setPane("results");
-      }
-      return;
-    }
-
-    if (!atGridEdge(delta)) {
-      moveSelection(delta);
-      return;
-    }
-
-    if (delta < 0) {
-      setPane("groups");
-    }
-  };
-
+  // Selection walking, the two Esc layers that belong to the columns, and the
+  // overlay Esc handling are wired in `useKeyboardNavigation`; it reads the same
+  // accessors the render does, so the hook stays in step with tracking.
   const hideLauncher = async () => {
     setEditorState(null);
     setSettingsOpen(false);
@@ -1088,154 +666,39 @@ function App() {
     setQuery("");
   };
 
-  const handleAppKeyDown = async (event: KeyboardEvent) => {
-    // An in-flight IME composition owns Enter. For a Chinese user that key
-    // commits a candidate, and treating it as "launch" fired off whatever the
-    // grid happened to have selected.
-    if (event.isComposing || event.keyCode === 229) {
-      return;
-    }
-
-    const target = event.target as HTMLElement | null;
-
-    // An inline editor or a popup menu owns its own Enter, Escape and arrows.
-    // Without this, pressing Escape to cancel a group name would hide the entire
-    // launcher instead, and the arrows would move the selection behind it. A
-    // shortcut field that is listening wants the same: Escape cancels the
-    // capture, and the combination being recorded belongs to it alone.
-    if (
-      target?.closest(
-        "[data-inline-editor], [data-group-menu], [data-shortcut-recording]",
-      )
-    ) {
-      return;
-    }
-
-    if (event.key === "Escape" || event.code === "Escape") {
-      // Escape unwinds one layer at a time, and the launcher only hides once
-      // there is nothing left to close. It used to clear every overlay and hide
-      // the window in one press, silently discarding unsaved edits.
-      event.preventDefault();
-      if (contextMenu()) {
-        setContextMenu(null);
-      } else if (editorState()) {
-        setEditorState(null);
-      } else if (settingsOpen()) {
-        setSettingsOpen(false);
-      } else {
-        await hideLauncher();
-      }
-      return;
-    }
-
-    // Enter in the search box means "launch the highlighted result", or the
-    // first offered action when nothing matched. In the column it means "open
-    // the view under the cursor", which is the results.
-    if (target === searchInput && event.key === "Enter") {
-      if (pane() === "groups") {
-        event.preventDefault();
-        setPane("results");
-        return;
-      }
-      if (hasConfirmation()) {
-        event.preventDefault();
-        await confirmSelection();
-      }
-      return;
-    }
-
-    // Shift+F10 and the Menu key are Windows' shortcut for a context menu. The
-    // grid is keyboard-driven everywhere else, so its actions have to be
-    // reachable without a mouse.
-    if ((event.shiftKey && event.key === "F10") || event.key === "ContextMenu") {
-      event.preventDefault();
-      openSelectedContextMenu();
-      return;
-    }
-
-    // Everything below belongs to the launcher surface, so stand down while an
-    // overlay is open: the dialog, drawer, or menu owns the keyboard.
-    if (editorState() || settingsOpen() || contextMenu()) {
-      return;
-    }
-
-    // The window's own two keys, both of which the user sets in Settings. They
-    // are checked before anything else stands down, because they have to work
-    // from wherever the focus went — that is the whole point of them.
-    if (matchesShortcut(event, settings().toggleSidebarKey)) {
-      event.preventDefault();
-      void toggleSidebar();
-      return;
-    }
-
-    if (matchesShortcut(event, settings().focusSearchKey)) {
-      event.preventDefault();
-      focusSearch();
-      return;
-    }
-
-    // Ctrl+comma for settings, tab-style, because it is the one thing the
-    // keyboard cannot reach any other way.
-    if (event.ctrlKey && (event.key === "," || event.code === "Comma")) {
-      event.preventDefault();
-      setSettingsOpen(true);
-      return;
-    }
-
-    // Left and right move between the two columns, and up and down walk
-    // whichever one they are in. The caret keeps left and right while there is
-    // text on the side it would move towards — a caret in the middle of a query
-    // is where a typo gets fixed — and past that they belong to the panes.
-    // Up/down belong to the panes either way: a single-line field has no
-    // vertical caret to move — but a textarea moves between lines and a select
-    // or number input steps its value, so those keep theirs.
-    const ownsVerticalArrows = Boolean(
-      target?.closest("textarea, select, input[type='number']"),
-    );
-
-    if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
-      const forward = event.key === "ArrowRight" ? 1 : -1;
-      if (caretOwnsKey(target, forward > 0 ? "right" : "left")) {
-        return;
-      }
-      event.preventDefault();
-      stepSideways(forward);
-      return;
-    }
-
-    if (event.key === "ArrowUp" || event.key === "ArrowDown") {
-      if (ownsVerticalArrows) {
-        return;
-      }
-      event.preventDefault();
-      stepVertical(event.key === "ArrowDown" ? 1 : -1);
-      return;
-    }
-
-    // Tab is the same walk as down, and Shift+Tab as up. Left to the browser it
-    // moves through the tab order instead, which from the search box goes to the
-    // row of add buttons beside it — the one place in a launcher that is typed
-    // into where the keyboard has no business being. The caret is brought back
-    // to the search box with the move, so the next thing typed is a search and
-    // not a key into whatever was focused.
-    if (event.key === "Tab" && !event.ctrlKey && !event.altKey && !event.metaKey) {
-      event.preventDefault();
-      focusSearch();
-      stepVertical(event.shiftKey ? -1 : 1);
-      return;
-    }
-
-    // A focused button activates natively on Enter and Space. Intercepting it
-    // meant Enter on "Add" or "Save" launched an unrelated item instead.
-    if (target?.closest("button")) {
-      return;
-    }
-
-    if (event.key === "Enter" && hasConfirmation()) {
-      event.preventDefault();
-      await confirmSelection();
-    }
-  };
+  // The keyboard contract is decided and executed inside the hook; the app only
+  // supplies the accessors and the state changes to make.
+  const { handleAppKeyDown } = useKeyboardNavigation({
+    searchInput: () => searchInput,
+    pane,
+    setPane,
+    overlay: () =>
+      contextMenu()
+        ? "context-menu"
+        : editorState()
+          ? "editor"
+          : settingsOpen()
+            ? "settings"
+            : null,
+    settings,
+    hasConfirmation,
+    viewSteps,
+    currentGroupId,
+    setCurrentGroupId,
+    orderedItems: () => displayOrder(visibleItems(), shouldSectionListItems()),
+    selectedItemId,
+    setSelectedItemId,
+    gridColumns,
+    onCloseContextMenu: () => setContextMenu(null),
+    onCloseEditor: () => setEditorState(null),
+    onCloseSettings: () => setSettingsOpen(false),
+    onHide: hideLauncher,
+    onFocusSearch: focusSearch,
+    onConfirm: confirmSelection,
+    onOpenContextMenu: openSelectedContextMenu,
+    onToggleSidebar: toggleSidebar,
+    onOpenSettings: () => setSettingsOpen(true),
+  });
 
   // Put the caret back in the search box whenever the last overlay closes, so
   // the user can carry on typing instead of clicking back into it. Focus used
@@ -1287,7 +750,7 @@ function App() {
           const { paths } = event.payload;
           await run(
             () => importSelectedPaths(paths),
-            "Could not import those files",
+            t("app.importFilesError"),
           );
         } else {
           setDraggingExternal(false);
@@ -1433,7 +896,7 @@ function App() {
                     launcher as a whole rather than about anything inside it. */}
                 <span
                   class="shrink-0 rounded-sharp border border-line bg-inset px-1.5 font-mono text-micro text-fg-subtle"
-                  title="Shows or hides the launcher"
+                  title={t("app.hotkeyTitle")}
                 >
                   {settings().hotkey}
                 </span>
@@ -1451,7 +914,7 @@ function App() {
                 onClick={toggleSidebar}
                 aria-expanded={!settings().sidebarCollapsed}
                 title={`${
-                  settings().sidebarCollapsed ? "Show groups" : "Hide groups"
+                  settings().sidebarCollapsed ? t("app.showGroups") : t("app.hideGroups")
                 } (${settings().toggleSidebarKey})`}
                 // Above the shell's drag strip, which reaches across the top of
                 // the window and would otherwise turn every click on this button
@@ -1476,7 +939,7 @@ function App() {
                     }
                   />
                 </svg>
-                {settings().sidebarCollapsed ? "Show groups" : "Hide groups"}
+                {settings().sidebarCollapsed ? t("app.showGroups") : t("app.hideGroups")}
               </button>
             </div>
 
@@ -1493,7 +956,7 @@ function App() {
                 onClick={() => setStartupWarning("")}
                 class="shrink-0 rounded-sharp px-2 py-0.5 text-meta text-fg-subtle transition-colors duration-100 hover:bg-fill hover:text-fg"
               >
-                Dismiss
+                {t("common.dismiss")}
               </button>
             </div>
           </Show>
@@ -1572,24 +1035,8 @@ function App() {
               onSearchQueryChange={setDiscoveryQuery}
               onSetHideExisting={setHideExistingDiscovery}
               onSetScanOptions={setDiscoveryScanOptions}
-              onToggleAllVisible={(candidateIds, checked) => {
-                setSelectedDiscoveryIds((current) => {
-                  if (checked) {
-                    return [...new Set([...current, ...candidateIds])];
-                  }
-                  const hidden = new Set(candidateIds);
-                  return current.filter((id) => !hidden.has(id));
-                });
-              }}
-              onToggleSelected={(candidateId, checked) => {
-                setSelectedDiscoveryIds((current) =>
-                  checked
-                    ? current.includes(candidateId)
-                      ? current
-                      : [...current, candidateId]
-                    : current.filter((id) => id !== candidateId),
-                );
-              }}
+              onToggleAllVisible={toggleAllDiscovered}
+              onToggleSelected={toggleDiscovered}
               onScan={runDiscoveryScan}
               onImportSelected={importSelectedDiscoveryItems}
             />
@@ -1610,7 +1057,7 @@ function App() {
           <div class="relative flex max-h-[240px] min-h-0 flex-col gap-3 overflow-y-auto p-3">
             <Show when={preview().item.kind === "command"}>
               <div class="min-w-0 border-l border-line pl-2">
-                <div class="text-micro text-fg-subtle">Command</div>
+                <div class="text-micro text-fg-subtle">{t("preview.command")}</div>
                 <div class="mt-1 font-mono text-data break-all whitespace-pre-wrap text-fg-muted">
                   {buildCommandPreview(preview().item)}
                 </div>
@@ -1619,7 +1066,7 @@ function App() {
 
             <Show when={preview().item.note?.trim()}>
               <div class="min-w-0 border-l border-line pl-2">
-                <div class="text-micro text-fg-subtle">Note</div>
+                <div class="text-micro text-fg-subtle">{t("preview.note")}</div>
                 <div class="mt-1 text-label break-words whitespace-pre-wrap text-fg-muted">
                   {preview().item.note}
                 </div>
@@ -1671,7 +1118,7 @@ function App() {
               groupId: payload.groupId,
             });
             setItems((current) => [...current, created]);
-            notify("URL shortcut created");
+            notify(t("app.urlCreated"));
           } else if (state?.mode === "create-command") {
             const created = await createItem({
               kind: "command",
@@ -1687,7 +1134,7 @@ function App() {
               groupId: payload.groupId,
             });
             setItems((current) => [...current, created]);
-            notify("CMD shortcut created");
+            notify(t("app.commandCreated"));
           } else if (state?.mode === "edit" && state.item) {
             const updated = await updateItem({
               id: state.item.id,
@@ -1707,7 +1154,7 @@ function App() {
             setItems((current) =>
               current.map((entry) => (entry.id === updated.id ? updated : entry)),
             );
-            notify("Launcher item updated");
+            notify(t("app.itemUpdated"));
           }
           setEditorState(null);
         }}
@@ -1721,52 +1168,50 @@ function App() {
         onSetHotkey={(value) =>
           run(async () => {
             setSettings(await setHotkey(value));
-            notify("Hotkey updated");
-          }, "Could not register that hotkey")
+            notify(t("app.hotkeyUpdated"));
+          }, t("app.hotkeyError"))
         }
         onSetFocusSearchKey={(value) =>
           run(async () => {
             setSettings(await setFocusSearchKey(value));
-          }, "Could not change that shortcut")
+          }, t("app.shortcutError"))
         }
         onSetToggleSidebarKey={(value) =>
           run(async () => {
             setSettings(await setToggleSidebarKey(value));
-          }, "Could not change that shortcut")
+          }, t("app.shortcutError"))
         }
         onToggleStartup={(value) =>
           run(async () => {
             setSettings(await setLaunchOnStartup(value));
-            notify(value ? "Launch at login enabled" : "Launch at login disabled");
-          }, "Could not change the login item")
+            notify(value ? t("app.startupOn") : t("app.startupOff"));
+          }, t("app.startupError"))
         }
         onToggleCloseOnLaunch={(value) =>
           run(async () => {
             setSettings(await setCloseOnLaunch(value));
-            notify(value ? "Hide after launch enabled" : "Hide after launch disabled");
-          }, "Could not change that setting")
+            notify(value ? t("app.closeOnLaunchOn") : t("app.closeOnLaunchOff"));
+          }, t("app.settingError"))
         }
         onToggleFollowCursor={(value) =>
           run(async () => {
             setSettings(await setFollowCursorMonitor(value));
             notify(
-              value
-                ? "Opening on the monitor with the pointer"
-                : "Reusing the last window position",
+              value ? t("app.followCursorOn") : t("app.followCursorOff"),
             );
-          }, "Could not change that setting")
+          }, t("app.settingError"))
         }
         onSetDisplayMode={(value) =>
           run(async () => {
             setSettings(await setDisplayMode(value));
-            notify(value === "list" ? "List view enabled" : "Grid view enabled");
-          }, "Could not switch the view")
+            notify(value === "list" ? t("app.listEnabled") : t("app.gridEnabled"));
+          }, t("app.displayModeError"))
         }
         onSetUiScale={(value) =>
           run(async () => {
             setSettings(await setUiScale(value));
-            notify(`Interface at ${Math.round(value * 100)}%`);
-          }, "Could not change the interface size")
+            notify(t("app.uiScale", { percent: Math.round(value * 100) }));
+          }, t("app.uiScaleError"))
         }
         onChooseConfigDirectory={() =>
           run(async () => {
@@ -1778,20 +1223,20 @@ function App() {
             }
 
             applySettingsResponse(await setConfigDirectory(result));
-            notify("Config folder updated");
-          }, "Could not change the config folder")
+            notify(t("app.configDirUpdated"));
+          }, t("app.configDirError"))
         }
         onOpenConfigDirectory={() =>
           run(async () => {
             await withNativeDialog(() => openConfigDirectory());
-            notify("Config folder opened");
-          }, "Could not open the config folder")
+            notify(t("app.configDirOpened"));
+          }, t("app.configDirOpenError"))
         }
         onResetConfigDirectory={() =>
           run(async () => {
             applySettingsResponse(await setConfigDirectory(null));
-            notify("Config folder reset to default");
-          }, "Could not reset the config folder")
+            notify(t("app.configDirReset"));
+          }, t("app.configDirResetError"))
         }
         onExportConfig={() =>
           run(async () => {
@@ -1802,8 +1247,8 @@ function App() {
               return;
             }
 
-            notify(`Config exported to ${await exportConfig(result)}`);
-          }, "Could not export the config")
+            notify(t("app.exported", { path: await exportConfig(result) }));
+          }, t("app.exportError"))
         }
         onImportConfig={() =>
           run(async () => {
@@ -1815,8 +1260,8 @@ function App() {
             }
 
             applyBootstrapData(await importConfig(result));
-            notify("Config imported");
-          }, "Could not import the config")
+            notify(t("app.configImported"));
+          }, t("app.importConfigError"))
         }
       />
 
@@ -1829,7 +1274,7 @@ function App() {
               onClick={async () => {
                 const queued = pending();
                 setPendingAction(null);
-                await run(queued.action, "Could not complete that");
+                await run(queued.action, t("app.actionFailed"));
               }}
               class="shrink-0 rounded-sharp border border-danger-soft px-3 py-1 text-label text-danger transition-colors duration-100 hover:bg-danger-soft"
             >
@@ -1840,7 +1285,7 @@ function App() {
               onClick={() => setPendingAction(null)}
               class="shrink-0 rounded-sharp border border-line px-3 py-1 text-label text-fg-muted transition-colors duration-100 hover:bg-fill hover:text-fg"
             >
-              Cancel
+              {t("common.cancel")}
             </button>
           </div>
         )}

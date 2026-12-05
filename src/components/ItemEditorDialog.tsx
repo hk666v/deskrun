@@ -2,6 +2,7 @@ import { Show, createEffect, createSignal } from "solid-js";
 import { open } from "@tauri-apps/plugin-dialog";
 import type { Group, LaunchItem } from "../types";
 import { flattenGroups } from "../lib/group-tree";
+import { t } from "../lib/i18n";
 
 interface ItemEditorDialogProps {
   open: boolean;
@@ -126,7 +127,7 @@ export function ItemEditorDialog(props: ItemEditorDialogProps) {
         multiple: false,
         filters: [
           {
-            name: "Image",
+            name: t("editor.image"),
             extensions: ["png", "jpg", "jpeg", "ico", "bmp", "webp"],
           },
         ],
@@ -162,24 +163,24 @@ export function ItemEditorDialog(props: ItemEditorDialogProps) {
             <div class="min-w-0">
               <h2 id="item-editor-title" class="text-title font-semibold text-fg">
                 {props.mode === "create-url"
-                  ? "Add URL"
+                  ? t("editor.addUrl")
                   : props.mode === "create-command"
-                    ? "Add CMD Command"
-                    : "Edit Launcher Item"}
+                    ? t("editor.addCommand")
+                    : t("editor.edit")}
               </h2>
               <p class="mt-1 text-label text-fg-subtle">
                 {props.mode === "create-url"
-                  ? "Create a website shortcut for quick launch."
+                  ? t("editor.addUrlHint")
                   : isCommandMode()
-                    ? "Run a command through cmd.exe, with an optional working directory."
-                    : "Adjust the name, target, group, and custom icon."}
+                    ? t("editor.commandHint")
+                    : t("editor.editHint")}
               </p>
             </div>
             <button
               type="button"
               onClick={props.onClose}
-              aria-label="Close"
-              title="Close"
+              aria-label={t("common.close")}
+              title={t("common.close")}
               class="shrink-0 rounded-sharp px-2 py-1 text-label text-fg-subtle transition-colors duration-100 hover:bg-fill hover:text-fg"
             >
               ✕
@@ -187,23 +188,23 @@ export function ItemEditorDialog(props: ItemEditorDialogProps) {
           </div>
 
           <div class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4">
-            <Field label="Name">
+            <Field label={t("editor.name")}>
               <input
                 ref={nameInput}
                 value={name()}
                 onInput={(event) => setName(event.currentTarget.value)}
                 class="field-input"
-                placeholder="Chrome, Workspace, Docs"
+                placeholder={t("editor.namePlaceholder")}
               />
             </Field>
 
             <Field
               label={
                 props.mode === "create-url"
-                  ? "URL"
+                  ? t("editor.url")
                   : isCommandMode()
-                    ? "Command"
-                    : "Target"
+                    ? t("editor.command")
+                    : t("editor.target")
               }
             >
               <input
@@ -212,58 +213,57 @@ export function ItemEditorDialog(props: ItemEditorDialogProps) {
                 class="field-input"
                 placeholder={
                   props.mode === "create-url"
-                    ? "https://example.com"
+                    ? t("editor.urlPlaceholder")
                     : isCommandMode()
-                      ? "npm run dev"
-                      : "C:\\Program Files\\App\\app.exe"
+                      ? t("editor.commandPlaceholder")
+                      : t("editor.targetPlaceholder")
                 }
               />
             </Field>
 
-            <Field label="Note">
+            <Field label={t("editor.note")}>
               <textarea
                 value={note()}
                 onInput={(event) => setNote(event.currentTarget.value)}
                 class="field-input min-h-[80px] resize-y leading-6"
-                placeholder="Explain what this item does, what the parameters mean, or any usage tips."
+                placeholder={t("editor.notePlaceholder")}
               />
             </Field>
 
             <Show when={isCommandMode()}>
               <>
-                <Field label="Fixed args">
+                <Field label={t("editor.fixedArgs")}>
                   <input
                     value={fixedArgs()}
                     onInput={(event) => setFixedArgs(event.currentTarget.value)}
                     class="field-input"
-                    placeholder="-silent -threads 50"
+                    placeholder={t("editor.fixedArgsPlaceholder")}
                   />
                 </Field>
 
-                <Field label="Runtime args">
+                <Field label={t("editor.runtimeArgs")}>
                   <input
                     value={runtimeArgs()}
                     onInput={(event) => setRuntimeArgs(event.currentTarget.value)}
                     class="field-input"
-                    placeholder="-u https://example.com -proxy http://127.0.0.1:8080"
+                    placeholder={t("editor.runtimeArgsPlaceholder")}
                   />
                   <p class="text-meta text-fg-subtle">
-                    Saved runtime arguments are appended after the fixed args when this
-                    item launches.
+                    {t("editor.runtimeArgsHint")}
                   </p>
                 </Field>
 
-                <Field label="Working directory">
+                <Field label={t("editor.workingDir")}>
                   <input
                     value={workingDir()}
                     onInput={(event) => setWorkingDir(event.currentTarget.value)}
                     class="field-input"
-                    placeholder="C:\\Projects\\my-app"
+                    placeholder={t("editor.workingDirPlaceholder")}
                   />
                 </Field>
 
                 <label class="flex items-center justify-between gap-3 rounded-sharp border border-line px-3 py-2 text-label text-fg-muted">
-                  <span>Keep CMD window open</span>
+                  <span>{t("editor.keepOpen")}</span>
                   <input
                     type="checkbox"
                     checked={keepOpen()}
@@ -278,9 +278,9 @@ export function ItemEditorDialog(props: ItemEditorDialogProps) {
             <Show when={props.mode !== "create-url" && props.item?.kind !== "url"}>
               <label class="flex items-center justify-between gap-3 rounded-sharp border border-line px-3 py-2 text-label text-fg-muted">
                 <span class="min-w-0">
-                  Run as administrator
+                  {t("editor.runAsAdmin")}
                   <span class="mt-0.5 block text-meta text-fg-subtle">
-                    Windows asks for permission every time.
+                    {t("editor.runAsAdminHint")}
                   </span>
                 </span>
                 <input
@@ -292,13 +292,13 @@ export function ItemEditorDialog(props: ItemEditorDialogProps) {
               </label>
             </Show>
 
-            <Field label="Group">
+            <Field label={t("editor.group")}>
               <select
                 value={groupId() ?? ""}
                 onChange={(event) => setGroupId(event.currentTarget.value || null)}
                 class="field-input field-select"
               >
-                <option value="">Ungrouped</option>
+                <option value="">{t("editor.ungrouped")}</option>
                 {/* Indented rather than sorted flat: a group inside another one
                     has to look like it, or the two levels read as one long list
                     of names that happen to be in a strange order. */}
@@ -321,22 +321,22 @@ export function ItemEditorDialog(props: ItemEditorDialogProps) {
                   }}
                   class={iconModeButtonClass(iconMode() === "auto")}
                 >
-                  Use auto icon
+                  {t("editor.useAutoIcon")}
                 </button>
                 <button
                   type="button"
                   onClick={pickIcon}
                   class={iconModeButtonClass(iconMode() === "custom")}
                 >
-                  Choose custom icon
+                  {t("editor.chooseCustomIcon")}
                 </button>
                 <Show when={iconMode() === "custom"}>
                   <span class="min-w-0 truncate font-mono text-meta text-fg-subtle">
                     {customIconPath()
                       ? customIconPath()
                       : props.item?.iconSource === "custom"
-                        ? "Using current custom icon"
-                        : "Choose an image file"}
+                        ? t("editor.usingCurrentIcon")
+                        : t("editor.chooseImage")}
                   </span>
                 </Show>
               </div>
@@ -359,7 +359,7 @@ export function ItemEditorDialog(props: ItemEditorDialogProps) {
                 onClick={() => props.item && props.onDelete?.(props.item)}
                 class="rounded-sharp border border-danger-soft px-3 py-1.5 text-label text-danger transition-colors duration-100 hover:bg-danger-soft"
               >
-                Delete item
+                {t("editor.deleteItem")}
               </button>
             </Show>
             <div class="ml-auto flex items-center gap-2">
@@ -368,7 +368,7 @@ export function ItemEditorDialog(props: ItemEditorDialogProps) {
                 onClick={props.onClose}
                 class="rounded-sharp border border-line px-3 py-1.5 text-label text-fg-muted transition-colors duration-100 hover:bg-fill hover:text-fg"
               >
-                Cancel
+                {t("common.cancel")}
               </button>
               <button
                 type="button"
@@ -376,7 +376,7 @@ export function ItemEditorDialog(props: ItemEditorDialogProps) {
                 onClick={submit}
                 class="rounded-sharp bg-signal px-4 py-1.5 text-label font-semibold text-canvas transition-opacity duration-100 hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
               >
-                {saving() ? "Saving…" : "Save"}
+                {saving() ? t("common.saving") : t("common.save")}
               </button>
             </div>
           </div>
