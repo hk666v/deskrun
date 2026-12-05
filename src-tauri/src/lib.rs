@@ -115,6 +115,8 @@ fn run_app() -> Result<()> {
             commands::set_focus_search_key,
             commands::set_toggle_sidebar_key,
             commands::set_display_mode,
+            commands::set_accent,
+            commands::set_density,
             commands::sync_window_size,
             commands::set_config_directory,
             commands::export_config,

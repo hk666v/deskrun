@@ -1,6 +1,6 @@
 import { For, Show, type JSX } from "solid-js";
 import type { ConfigDirectoryInfo, Settings } from "../types";
-import { t } from "../lib/i18n";
+import { t, type I18nKey } from "../lib/i18n";
 import { ShortcutInput } from "./ShortcutInput";
 import { Switch } from "./Switch";
 
@@ -16,6 +16,8 @@ interface SettingsPanelProps {
   onToggleCloseOnLaunch: (value: boolean) => void;
   onToggleFollowCursor: (value: boolean) => void;
   onSetDisplayMode: (value: "grid" | "list") => void;
+  onSetAccent: (value: Settings["accent"]) => void;
+  onSetDensity: (value: Settings["density"]) => void;
   onSetUiScale: (value: number) => void;
   onChooseConfigDirectory: () => void;
   onOpenConfigDirectory: () => void;
@@ -27,6 +29,21 @@ interface SettingsPanelProps {
 const ROW = "border-b border-line py-2.5 last:border-b-0";
 /// The interface sizes on offer, as webview zoom factors.
 const UI_SCALE_STEPS = [0.9, 1, 1.15, 1.3];
+/// Each swatch paints its own palette rather than the live `--color-signal`, or
+/// choosing one would recolour the other three and leave nothing to compare.
+const ACCENTS: Array<{ id: Settings["accent"]; color: string }> = [
+  { id: "amber", color: "#f2a93b" },
+  { id: "blue", color: "#5b9dff" },
+  { id: "green", color: "#4cc38a" },
+  { id: "rose", color: "#f472a6" },
+];
+
+const ACCENT_LABEL_KEYS: Record<Settings["accent"], I18nKey> = {
+  amber: "settings.accentAmber",
+  blue: "settings.accentBlue",
+  green: "settings.accentGreen",
+  rose: "settings.accentRose",
+};
 const GHOST_BUTTON =
   "rounded-sharp border border-line px-2 py-1 text-meta text-fg-muted transition-colors duration-100 hover:bg-fill hover:text-fg disabled:cursor-not-allowed disabled:opacity-45";
 
@@ -150,6 +167,53 @@ export function SettingsPanel(props: SettingsPanelProps) {
                 </div>
               </div>
 
+              <div class={`flex items-center justify-between gap-3 ${ROW}`}>
+                <div class="min-w-0">
+                  <p class="text-label text-fg-muted">{t("settings.accent")}</p>
+                  <p class="mt-0.5 text-meta text-fg-subtle">{t("settings.accentHint")}</p>
+                </div>
+                <div class="flex shrink-0 items-center gap-2">
+                  <For each={ACCENTS}>
+                    {(accent) => (
+                      <button
+                        type="button"
+                        onClick={() => props.onSetAccent(accent.id)}
+                        aria-label={t(ACCENT_LABEL_KEYS[accent.id])}
+                        aria-pressed={props.settings.accent === accent.id}
+                        title={t(ACCENT_LABEL_KEYS[accent.id])}
+                        class={`h-6 w-6 rounded-full border-2 surface-transition hover:scale-110 ${
+                          props.settings.accent === accent.id
+                            ? "border-fg"
+                            : "border-transparent"
+                        }`}
+                        style={{ "background-color": accent.color }}
+                      />
+                    )}
+                  </For>
+                </div>
+              </div>
+
+              <div class={`flex items-center justify-between gap-3 ${ROW}`}>
+                <div class="min-w-0">
+                  <p class="text-label text-fg-muted">{t("settings.density")}</p>
+                  <p class="mt-0.5 text-meta text-fg-subtle">{t("settings.densityHint")}</p>
+                </div>
+                <div class="flex shrink-0 items-center gap-0.5 rounded-sharp border border-line p-0.5">
+                  <SegmentButton
+                    active={props.settings.density === "comfortable"}
+                    onClick={() => props.onSetDensity("comfortable")}
+                  >
+                    {t("settings.comfortable")}
+                  </SegmentButton>
+                  <SegmentButton
+                    active={props.settings.density === "compact"}
+                    onClick={() => props.onSetDensity("compact")}
+                  >
+                    {t("settings.compact")}
+                  </SegmentButton>
+                </div>
+              </div>
+
               {/* Steps rather than a slider: each one is a size the launcher was
                   looked at, and the endpoints are as far as the layout still
                   holds together in the default window. */}
@@ -253,8 +317,7 @@ export function SettingsPanel(props: SettingsPanelProps) {
   );
 }
 
-interface ToggleRowProps {
-  label: string;
+interface ToggleRowProps {  label: string;
   checked: boolean;
   onChange: (value: boolean) => void;
 }

@@ -57,6 +57,27 @@ describe("calculateNormalizedSearchScore", () => {
       calculateNormalizedSearchScore(entry, null, normalizeSearchValue("firefox")),
     ).toBe(0);
   });
+
+  it("matches an alias the name does not contain", () => {
+    const entry = buildSearchIndexEntry(item("Google Chrome", { alias: "browser web" }));
+
+    expect(calculateNormalizedSearchScore(entry, null, "browser")).toBeGreaterThan(0);
+  });
+
+  it("ranks a name match above an alias match", () => {
+    const byAlias = calculateNormalizedSearchScore(
+      buildSearchIndexEntry(item("Tool", { alias: "browser" })),
+      null,
+      "browser",
+    );
+    const byName = calculateNormalizedSearchScore(
+      buildSearchIndexEntry(item("Browser")),
+      null,
+      "browser",
+    );
+
+    expect(byName).toBeGreaterThan(byAlias);
+  });
 });
 
 describe("rankSearchResults", () => {

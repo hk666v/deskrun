@@ -3,6 +3,7 @@ import type { Group } from "../types";
 import {
   DISCOVERY_VIEW_ID,
   FAVORITES_VIEW_ID,
+  FREQUENT_VIEW_ID,
   RECENT_VIEW_ID,
   SYSTEM_VIEWS,
 } from "../lib/views";
@@ -241,6 +242,7 @@ export function GroupSidebar(props: GroupSidebarProps) {
       <button
         type="button"
         aria-current={active() ? "page" : undefined}
+        data-sidebar-row
         onClick={() => props.onSelect(viewId)}
         // The caret stays in the search field, as it does for the group rows.
         onMouseDown={(event) => event.preventDefault()}
@@ -291,6 +293,7 @@ export function GroupSidebar(props: GroupSidebarProps) {
             ? "ring-1 ring-signal-line"
             : ""
         }`}
+        data-sidebar-row
         style={{ "padding-left": `${4 + row.depth * 12}px` }}
         onMouseDown={(event) => {
           if (event.button !== 0) {
@@ -650,6 +653,14 @@ function viewIcon(id: string | null) {
       <ViewIcon>
         <circle cx="8" cy="8" r="5.5" />
         <path d="M8 5v3.2l2 1.3" />
+      </ViewIcon>
+    );
+  }
+
+  if (id === FREQUENT_VIEW_ID) {
+    return (
+      <ViewIcon>
+        <path d="M3 12.5V9M8 12.5V5.5M13 12.5V2.5" />
       </ViewIcon>
     );
   }

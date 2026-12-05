@@ -175,6 +175,8 @@ export function fixtureBootstrap(
   focusSearchKey = "Ctrl+S",
   toggleSidebarKey = "Ctrl+O",
   hotkey = "Alt+Space",
+  accent: Settings["accent"] = "amber",
+  density: Settings["density"] = "comfortable",
 ): BootstrapData {
   return {
     // Copies, not the arrays themselves: the shim's mutating handlers push into
@@ -188,6 +190,8 @@ export function fixtureBootstrap(
       closeOnLaunch: true,
       themeMode: "system",
       displayMode,
+      accent,
+      density,
       windowWidth: 760,
       windowHeight: 560,
       windowX: null,

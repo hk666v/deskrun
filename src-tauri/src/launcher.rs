@@ -4,7 +4,7 @@ use anyhow::{anyhow, Result};
 use tauri::AppHandle;
 use tauri_plugin_opener::OpenerExt;
 
-use crate::models::{LaunchItem, LaunchItemKind};
+use crate::models::{LaunchItem, LaunchItemKind, StepKind};
 
 /// Whether an item's target is no longer on disk.
 ///
@@ -22,6 +22,9 @@ pub fn target_is_gone(kind: &LaunchItemKind, target: &str) -> bool {
             !Path::new(trimmed).exists()
         }
         LaunchItemKind::Url | LaunchItemKind::Command => false,
+        // A scenario has no single target to check; when a step is missing the
+        // launch error names it, which is the useful answer here.
+        LaunchItemKind::Scenario => false,
     }
 }
 
@@ -53,7 +56,49 @@ pub fn launch(app: &AppHandle, item: &LaunchItem, force_admin: bool) -> Result<(
             item.keep_open,
             elevate,
         ),
+        LaunchItemKind::Scenario => launch_scenario(app, item, elevate),
     }
+}
+
+/// Runs every step in order and stops at the first failure, naming the step so
+/// the error says which one did not open. Launching asynchronously means a
+/// failed step cannot be undone; stopping is the honest thing to do.
+fn launch_scenario(app: &AppHandle, item: &LaunchItem, elevate: bool) -> Result<()> {
+    if item.steps.is_empty() {
+        return Err(anyhow!("scenario has no steps"));
+    }
+
+    for (index, step) in item.steps.iter().enumerate() {
+        let result = match step.kind {
+            StepKind::Exe => {
+                if elevate {
+                    elevate_target(&step.target, None, item.working_dir.as_deref())
+                } else {
+                    launch_executable(&step.target)
+                }
+            }
+            StepKind::Url => shell_open(app, &step.target),
+            StepKind::Link | StepKind::Folder => {
+                if elevate {
+                    elevate_target(&step.target, None, item.working_dir.as_deref())
+                } else {
+                    shell_open(app, &step.target)
+                }
+            }
+            StepKind::Command => launch_command(
+                &step.target,
+                None,
+                None,
+                item.working_dir.as_deref(),
+                item.keep_open,
+                elevate,
+            ),
+        };
+
+        result.map_err(|error| anyhow!("scenario step {} failed: {error}", index + 1))?;
+    }
+
+    Ok(())
 }
 
 fn launch_executable(target: &str) -> Result<()> {

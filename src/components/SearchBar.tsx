@@ -12,6 +12,7 @@ interface SearchBarProps {
   onAddFolder: () => void;
   onAddUrl: () => void;
   onAddCommand: () => void;
+  onAddScenario: () => void;
   onOpenSettings: () => void;
 }
 
@@ -115,6 +116,27 @@ export function SearchBar(props: SearchBarProps) {
         >
           <rect x="2.5" y="3" width="11" height="10" rx="1.5" />
           <path d="M5 6.2 7 8l-2 1.8M8.6 10h2.4" />
+        </svg>
+      ),
+    },
+    {
+      key: "scenario",
+      label: t("search.menuAddScenario"),
+      run: () => props.onAddScenario(),
+      icon: (
+        <svg
+          viewBox="0 0 16 16"
+          class="h-3.5 w-3.5"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.5"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M4.5 2.5v3h7v3" />
+          <path d="M8 8.5v5" />
+          <path d="m5.8 11.7 2.2 2 2.2-2" />
         </svg>
       ),
     },

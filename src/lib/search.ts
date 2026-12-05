@@ -1,13 +1,17 @@
 import { pinyin } from "pinyin-pro";
 import type { LaunchItem } from "../types";
+import { hasBeenLaunched } from "./item-order";
 
 export interface SearchIndexEntry {
   id: string;
   normalizedName: string;
   normalizedNote: string;
+  normalizedAlias: string;
   normalizedCombined: string;
   pinyinFullName: string;
   pinyinInitialsName: string;
+  pinyinFullAlias: string;
+  pinyinInitialsAlias: string;
   pinyinFullCombined: string;
   pinyinInitialsCombined: string;
 }
@@ -20,15 +24,19 @@ export function normalizeSearchValue(value: string) {
 
 export function buildSearchIndexEntry(item: LaunchItem): SearchIndexEntry {
   const note = item.note ?? "";
-  const joined = [item.name, note].filter(Boolean).join(" ");
+  const alias = item.alias ?? "";
+  const joined = [item.name, alias, note].filter(Boolean).join(" ");
 
   return {
     id: item.id,
     normalizedName: normalizeSearchValue(item.name),
     normalizedNote: normalizeSearchValue(note),
+    normalizedAlias: normalizeSearchValue(alias),
     normalizedCombined: normalizeSearchValue(joined),
     pinyinFullName: toFullPinyin(item.name),
     pinyinInitialsName: toInitialPinyin(item.name),
+    pinyinFullAlias: alias ? toFullPinyin(alias) : "",
+    pinyinInitialsAlias: alias ? toInitialPinyin(alias) : "",
     pinyinFullCombined: toFullPinyin(joined),
     pinyinInitialsCombined: toInitialPinyin(joined),
   };
@@ -52,7 +60,7 @@ export function searchBand(item: LaunchItem) {
   if (item.isFavorite) {
     return 0;
   }
-  if (item.launchCount > 0 || item.lastLaunchedAt !== null) {
+  if (hasBeenLaunched(item)) {
     return 1;
   }
   return 2;
@@ -106,6 +114,11 @@ export function calculateNormalizedSearchScore(
 
   score = Math.max(score, matchTier(entry.normalizedName, normalizedQuery, 1600, 1500, 1320));
   score = Math.max(score, matchTier(entry.pinyinFullName, normalizedQuery, 1220, 1160, 1080));
+  // An alias is a keyword the user chose for this item, so it outranks the
+  // free-form note but never the name itself.
+  score = Math.max(score, matchTier(entry.normalizedAlias, normalizedQuery, 1480, 1400, 1330));
+  score = Math.max(score, matchTier(entry.pinyinFullAlias, normalizedQuery, 1120, 1060, 1000));
+  score = Math.max(score, matchTier(entry.pinyinInitialsAlias, normalizedQuery, 720, 680, 640));
   score = Math.max(score, matchTier(entry.normalizedNote, normalizedQuery, 980, 920, 860));
   score = Math.max(score, matchTier(entry.pinyinFullCombined, normalizedQuery, 780, 740, 700));
   score = Math.max(score, matchTier(entry.pinyinInitialsName, normalizedQuery, 640, 600, 560));

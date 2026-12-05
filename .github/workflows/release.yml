@@ -1,0 +1,48 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  # Lets a release be rebuilt from the Actions tab without moving the tag.
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    # Windows because the only supported target is Windows 11 and the backend
+    # calls the Win32 API directly.
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      # `tauri-action` runs `npm run tauri build`, then uploads the MSI and NSIS
+      # installers to the release named by the tag. The version comes from
+      # tauri.conf.json, so the tag and the three version files must agree.
+      - name: Build and publish
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: v__VERSION__
+          releaseName: "DeskRun v__VERSION__"
+          releaseBody: "See the assets below for the Windows installers."
+          releaseDraft: false
+          prerelease: false

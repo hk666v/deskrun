@@ -1,4 +1,4 @@
-import { Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -20,8 +20,10 @@ import {
   openConfigDirectory,
   renameGroup,
   reorderItems,
+  setAccent,
   setConfigDirectory,
   setCloseOnLaunch,
+  setDensity,
   setDisplayMode,
   setFocusSearchKey,
   setFollowCursorMonitor,
@@ -50,9 +52,8 @@ import type { QueryAction } from "./lib/query-actions";
 import { t } from "./lib/i18n";
 import {
   DISCOVERY_VIEW_ID,
-  FAVORITES_VIEW_ID,
-  RECENT_VIEW_ID,
   SYSTEM_VIEWS,
+  isComputedView,
 } from "./lib/views";
 import { revealItemLocation } from "./lib/location";
 import type {
@@ -76,6 +77,8 @@ const DEFAULT_SETTINGS: Settings = {
   closeOnLaunch: true,
   themeMode: "system",
   displayMode: "grid",
+  accent: "amber",
+  density: "comfortable",
   windowWidth: 760,
   windowHeight: 560,
   followCursorMonitor: true,
@@ -112,6 +115,7 @@ const PREVIEW_KIND_TAG: Record<LaunchItem["kind"], string> = {
   folder: "DIR",
   url: "URL",
   command: "CMD",
+  scenario: "SCN",
 };
 
 function previewKindTag(kind: LaunchItem["kind"]) {
@@ -125,7 +129,9 @@ function previewKindLabel(kind: LaunchItem["kind"]) {
       ? t("preview.kindFolder")
       : kind === "url"
         ? t("preview.kindUrl")
-        : t("preview.kindCommand");
+        : kind === "scenario"
+          ? t("preview.kindScenario")
+          : t("preview.kindCommand");
 }
 
 function App() {
@@ -163,6 +169,14 @@ function App() {
   let summonTimer: number | undefined;
 
   const isGroupExpanded = (groupId: string) => !collapsedGroups().has(groupId);
+
+  // Accent and density are two attributes on the root: the palettes and the
+  // compact overrides live in CSS, so switching either is a single write.
+  createEffect(() => {
+    const root = document.documentElement;
+    root.dataset.accent = settings().accent;
+    root.dataset.density = settings().density;
+  });
 
   /// Opening and closing a branch. Handing back the same set when nothing
   /// changes matters: a new one would rebuild every row, and the inline editor
@@ -1016,6 +1030,7 @@ function App() {
               onAddFolder={handlePickFolder}
               onAddUrl={() => setEditorState({ mode: "create-url", item: null })}
               onAddCommand={() => setEditorState({ mode: "create-command", item: null })}
+              onAddScenario={() => setEditorState({ mode: "create-scenario", item: null })}
               onOpenSettings={() => setSettingsOpen(true)}
             />
           </div>
@@ -1035,11 +1050,7 @@ function App() {
                 queryActions={queryActions()}
                 onRunQueryAction={runQueryAction}
                 onColumnsChange={setGridColumns}
-                sortable={
-                  !query() &&
-                  currentGroupId() !== FAVORITES_VIEW_ID &&
-                  currentGroupId() !== RECENT_VIEW_ID
-                }
+                sortable={!query() && !isComputedView(currentGroupId())}
                 onSelect={(item) => {
                 setSelectedItemId(item.id);
                 setPane("results");
@@ -1113,6 +1124,33 @@ function App() {
               </div>
             </Show>
 
+            <Show when={preview().item.alias?.trim()}>
+              <div class="min-w-0 rounded-sharp bg-inset/60 px-2.5 py-2">
+                <div class="text-micro text-fg-subtle">{t("preview.alias")}</div>
+                <div class="mt-1 text-label break-words whitespace-pre-wrap text-fg-muted">
+                  {preview().item.alias}
+                </div>
+              </div>
+            </Show>
+
+            <Show when={preview().item.kind === "scenario"}>
+              <div class="min-w-0 rounded-sharp bg-inset/60 px-2.5 py-2">
+                <div class="text-micro text-fg-subtle">{t("preview.steps")}</div>
+                <ol class="mt-1 flex flex-col gap-1">
+                  <For each={preview().item.steps ?? []}>
+                    {(step, index) => (
+                      <li class="flex gap-2 text-data text-fg-muted">
+                        <span class="shrink-0 font-mono text-fg-faint">
+                          {index() + 1}.
+                        </span>
+                        <span class="min-w-0 truncate">{step.target}</span>
+                      </li>
+                    )}
+                  </For>
+                </ol>
+              </div>
+            </Show>
+
             <Show when={preview().item.note?.trim()}>
               <div class="min-w-0 rounded-sharp bg-inset/60 px-2.5 py-2">
                 <div class="text-micro text-fg-subtle">{t("preview.note")}</div>
@@ -1164,6 +1202,7 @@ function App() {
               name: payload.name,
               target: payload.target,
               note: payload.note,
+              alias: payload.alias,
               groupId: payload.groupId,
             });
             setItems((current) => [...current, created]);
@@ -1175,6 +1214,7 @@ function App() {
               target: payload.command ?? payload.target,
               command: payload.command,
               note: payload.note,
+              alias: payload.alias,
               fixedArgs: payload.fixedArgs,
               runtimeArgs: payload.runtimeArgs,
               workingDir: payload.workingDir,
@@ -1184,6 +1224,18 @@ function App() {
             });
             setItems((current) => [...current, created]);
             notify(t("app.commandCreated"));
+          } else if (state?.mode === "create-scenario") {
+            const created = await createItem({
+              kind: "scenario",
+              name: payload.name,
+              target: "",
+              note: payload.note,
+              alias: payload.alias,
+              steps: payload.steps,
+              groupId: payload.groupId,
+            });
+            setItems((current) => [...current, created]);
+            notify(t("app.scenarioCreated", { name: created.name }));
           } else if (state?.mode === "edit" && state.item) {
             const updated = await updateItem({
               id: state.item.id,
@@ -1191,6 +1243,8 @@ function App() {
               target: payload.target,
               command: payload.command,
               note: payload.note,
+              alias: payload.alias,
+              steps: payload.steps,
               fixedArgs: payload.fixedArgs,
               runtimeArgs: payload.runtimeArgs,
               workingDir: payload.workingDir,
@@ -1255,6 +1309,16 @@ function App() {
             setSettings(await setDisplayMode(value));
             notify(value === "list" ? t("app.listEnabled") : t("app.gridEnabled"));
           }, t("app.displayModeError"))
+        }
+        onSetAccent={(value) =>
+          run(async () => {
+            setSettings(await setAccent(value));
+          }, t("app.settingError"))
+        }
+        onSetDensity={(value) =>
+          run(async () => {
+            setSettings(await setDensity(value));
+          }, t("app.settingError"))
         }
         onSetUiScale={(value) =>
           run(async () => {

@@ -114,7 +114,7 @@ export function LauncherShell(props: LauncherShellProps) {
           }}
         />
 
-        <div class="relative h-full p-4">{props.children}</div>
+        <div class="relative h-full p-4" data-shell-body>{props.children}</div>
 
         {/* A film over the whole window rather than only its background: the
             texture is what keeps large dark panels from banding, and at this

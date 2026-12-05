@@ -126,6 +126,14 @@ export function setDisplayMode(displayMode: "grid" | "list") {
   return invoke<Settings>("set_display_mode", { displayMode });
 }
 
+export function setAccent(accent: Settings["accent"]) {
+  return invoke<Settings>("set_accent", { accent });
+}
+
+export function setDensity(density: Settings["density"]) {
+  return invoke<Settings>("set_density", { density });
+}
+
 export function syncWindowSize(width: number, height: number) {
   return invoke<Settings>("sync_window_size", { width, height });
 }

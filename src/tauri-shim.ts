@@ -46,6 +46,8 @@ if (import.meta.env.DEV && !window.__TAURI_INTERNALS__) {
   let focusSearchKey = "Ctrl+S";
   let toggleSidebarKey = "Ctrl+O";
   let hotkey = "Alt+Space";
+  let accent: "amber" | "blue" | "green" | "rose" = "amber";
+  let density: "comfortable" | "compact" = "comfortable";
 
   const bootstrap = () =>
     fixtureBootstrap(
@@ -56,6 +58,8 @@ if (import.meta.env.DEV && !window.__TAURI_INTERNALS__) {
       focusSearchKey,
       toggleSidebarKey,
       hotkey,
+      accent,
+      density,
     );
 
   const handlers: Record<string, (args: Record<string, unknown>) => unknown> = {
@@ -63,6 +67,14 @@ if (import.meta.env.DEV && !window.__TAURI_INTERNALS__) {
     scan_discovery_candidates: () => fixtureDiscoveryCandidates,
     set_display_mode: (args) => {
       displayMode = args.displayMode as "grid" | "list";
+      return bootstrap();
+    },
+    set_accent: (args) => {
+      accent = args.accent as typeof accent;
+      return bootstrap();
+    },
+    set_density: (args) => {
+      density = args.density as typeof density;
       return bootstrap();
     },
     set_hotkey: (args) => {

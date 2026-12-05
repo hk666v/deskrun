@@ -1,7 +1,7 @@
 import { createMemo } from "solid-js";
 import type { Accessor } from "solid-js";
 import { groupPathLabel, subtreeIds, subtreeSums } from "../lib/group-tree";
-import { sortItemsForView } from "../lib/item-order";
+import { hasBeenLaunched, sortItemsForView } from "../lib/item-order";
 import { buildQueryActions } from "../lib/query-actions";
 import {
   buildSearchIndexEntry,
@@ -13,7 +13,9 @@ import {
 import {
   DISCOVERY_VIEW_ID,
   FAVORITES_VIEW_ID,
+  FREQUENT_VIEW_ID,
   RECENT_VIEW_ID,
+  isComputedView,
 } from "../lib/views";
 import type {
   DiscoveryCandidate,
@@ -54,7 +56,7 @@ export function useSearch(options: SearchOptions) {
     }
 
     return current.map((item) => {
-      const source = `${item.name}\u0000${item.note ?? ""}`;
+      const source = `${item.name}\u0000${item.alias ?? ""}\u0000${item.note ?? ""}`;
       const cached = searchIndexCache.get(item.id);
       if (cached?.source === source) {
         return { item, search: cached.entry };
@@ -71,12 +73,7 @@ export function useSearch(options: SearchOptions) {
   /// subfolders — which is the point of putting one group inside another.
   const visibleGroupIds = createMemo(() => {
     const view = options.currentGroupId();
-    if (
-      !view ||
-      view === FAVORITES_VIEW_ID ||
-      view === RECENT_VIEW_ID ||
-      view === DISCOVERY_VIEW_ID
-    ) {
+    if (!view || isComputedView(view)) {
       return null;
     }
     return new Set(subtreeIds(options.groups(), view));
@@ -106,6 +103,9 @@ export function useSearch(options: SearchOptions) {
         }
         if (view === RECENT_VIEW_ID) {
           return item.lastLaunchedAt !== null;
+        }
+        if (view === FREQUENT_VIEW_ID) {
+          return hasBeenLaunched(item);
         }
         if (view === DISCOVERY_VIEW_ID) {
           return false;
@@ -155,6 +155,10 @@ export function useSearch(options: SearchOptions) {
       all.filter((item) => item.lastLaunchedAt !== null).length,
     );
     counts.set(
+      FREQUENT_VIEW_ID,
+      all.filter(hasBeenLaunched).length,
+    );
+    counts.set(
       DISCOVERY_VIEW_ID,
       options
         .discoveryCandidates()
@@ -191,9 +195,7 @@ export function useSearch(options: SearchOptions) {
     () =>
       options.settings().displayMode === "list" &&
       !options.query().trim() &&
-      options.currentGroupId() !== FAVORITES_VIEW_ID &&
-      options.currentGroupId() !== RECENT_VIEW_ID &&
-      options.currentGroupId() !== DISCOVERY_VIEW_ID,
+      !isComputedView(options.currentGroupId()),
   );
 
   return {

@@ -1,13 +1,14 @@
 import { Show, createEffect, createSignal } from "solid-js";
 import { open } from "@tauri-apps/plugin-dialog";
-import type { Group, LaunchItem } from "../types";
+import type { Group, LaunchItem, LaunchStep } from "../types";
 import { flattenGroups } from "../lib/group-tree";
 import { t } from "../lib/i18n";
+import { ScenarioStepsEditor } from "./ScenarioStepsEditor";
 import { Switch } from "./Switch";
 
 interface ItemEditorDialogProps {
   open: boolean;
-  mode: "create-url" | "create-command" | "edit";
+  mode: "create-url" | "create-command" | "create-scenario" | "edit";
   item: LaunchItem | null;
   groups: Group[];
   onBusyChange: (busy: boolean) => void;
@@ -18,6 +19,8 @@ interface ItemEditorDialogProps {
     target: string;
     command?: string;
     note?: string | null;
+    alias?: string | null;
+    steps?: LaunchStep[];
     fixedArgs?: string | null;
     runtimeArgs?: string | null;
     workingDir?: string | null;
@@ -33,6 +36,8 @@ export function ItemEditorDialog(props: ItemEditorDialogProps) {
   const [name, setName] = createSignal("");
   const [target, setTarget] = createSignal("");
   const [note, setNote] = createSignal("");
+  const [alias, setAlias] = createSignal("");
+  const [steps, setSteps] = createSignal<LaunchStep[]>([]);
   const [fixedArgs, setFixedArgs] = createSignal("");
   const [runtimeArgs, setRuntimeArgs] = createSignal("");
   const [workingDir, setWorkingDir] = createSignal("");
@@ -49,6 +54,11 @@ export function ItemEditorDialog(props: ItemEditorDialogProps) {
   const isCommandMode = () =>
     props.mode === "create-command" || props.item?.kind === "command";
 
+  const isScenarioMode = () =>
+    props.mode === "create-scenario" || props.item?.kind === "scenario";
+
+  const usableSteps = () => steps().filter((step) => step.target.trim().length > 0);
+
   createEffect(() => {
     if (!props.open) {
       return;
@@ -64,6 +74,14 @@ export function ItemEditorDialog(props: ItemEditorDialogProps) {
           : item?.target ?? "",
     );
     setNote(item?.note ?? "");
+    setAlias(item?.alias ?? "");
+    setSteps(
+      item?.steps && item.steps.length > 0
+        ? item.steps.map((step) => ({ ...step }))
+        : props.mode === "create-scenario"
+          ? [{ kind: "exe", target: "" }]
+          : [],
+    );
     setFixedArgs(item?.fixedArgs ?? "");
     setRuntimeArgs(item?.runtimeArgs ?? "");
     setWorkingDir(item?.workingDir ?? "");
@@ -91,9 +109,13 @@ export function ItemEditorDialog(props: ItemEditorDialogProps) {
     try {
       await props.onSave({
         name: name().trim(),
-        target: target().trim(),
+        target: isScenarioMode() ? "" : target().trim(),
         command: isCommandMode() ? target().trim() : undefined,
         note: note().trim() || null,
+        alias: alias().trim() || null,
+        steps: isScenarioMode()
+          ? usableSteps().map((step) => ({ kind: step.kind, target: step.target.trim() }))
+          : undefined,
         fixedArgs: isCommandMode() ? fixedArgs().trim() || null : undefined,
         runtimeArgs: isCommandMode() ? runtimeArgs().trim() || null : undefined,
         workingDir: isCommandMode() ? workingDir().trim() || null : undefined,
@@ -167,14 +189,18 @@ export function ItemEditorDialog(props: ItemEditorDialogProps) {
                   ? t("editor.addUrl")
                   : props.mode === "create-command"
                     ? t("editor.addCommand")
-                    : t("editor.edit")}
+                    : props.mode === "create-scenario"
+                      ? t("editor.addScenario")
+                      : t("editor.edit")}
               </h2>
               <p class="mt-1 text-label text-fg-subtle">
                 {props.mode === "create-url"
                   ? t("editor.addUrlHint")
-                  : isCommandMode()
-                    ? t("editor.commandHint")
-                    : t("editor.editHint")}
+                  : isScenarioMode()
+                    ? t("editor.scenarioHint")
+                    : isCommandMode()
+                      ? t("editor.commandHint")
+                      : t("editor.editHint")}
               </p>
             </div>
             <button
@@ -199,28 +225,47 @@ export function ItemEditorDialog(props: ItemEditorDialogProps) {
               />
             </Field>
 
-            <Field
-              label={
-                props.mode === "create-url"
-                  ? t("editor.url")
-                  : isCommandMode()
-                    ? t("editor.command")
-                    : t("editor.target")
-              }
-            >
+            <Field label={t("editor.alias")}>
               <input
-                value={target()}
-                onInput={(event) => setTarget(event.currentTarget.value)}
+                value={alias()}
+                onInput={(event) => setAlias(event.currentTarget.value)}
                 class="field-input"
-                placeholder={
-                  props.mode === "create-url"
-                    ? t("editor.urlPlaceholder")
-                    : isCommandMode()
-                      ? t("editor.commandPlaceholder")
-                      : t("editor.targetPlaceholder")
-                }
+                placeholder={t("editor.aliasPlaceholder")}
               />
+              <p class="text-meta text-fg-subtle">{t("editor.aliasHint")}</p>
             </Field>
+
+            <Show when={!isScenarioMode()}>
+              <Field
+                label={
+                  props.mode === "create-url"
+                    ? t("editor.url")
+                    : isCommandMode()
+                      ? t("editor.command")
+                      : t("editor.target")
+                }
+              >
+                <input
+                  value={target()}
+                  onInput={(event) => setTarget(event.currentTarget.value)}
+                  class="field-input"
+                  placeholder={
+                    props.mode === "create-url"
+                      ? t("editor.urlPlaceholder")
+                      : isCommandMode()
+                        ? t("editor.commandPlaceholder")
+                        : t("editor.targetPlaceholder")
+                  }
+                />
+              </Field>
+            </Show>
+
+            <Show when={isScenarioMode()}>
+              <Field label={t("editor.steps")}>
+                <ScenarioStepsEditor steps={steps()} onChange={setSteps} />
+                <p class="text-meta text-fg-subtle">{t("editor.stepsHint")}</p>
+              </Field>
+            </Show>
 
             <Field label={t("editor.note")}>
               <textarea
@@ -275,7 +320,13 @@ export function ItemEditorDialog(props: ItemEditorDialogProps) {
             </Show>
 
             {/* Elevating a browser is meaningless, so URL items are left out. */}
-            <Show when={props.mode !== "create-url" && props.item?.kind !== "url"}>
+            <Show
+              when={
+                props.mode !== "create-url" &&
+                props.item?.kind !== "url" &&
+                !isScenarioMode()
+              }
+            >
               <div class="flex items-center justify-between gap-3 rounded-sharp border border-line px-3 py-2 text-label text-fg-muted">
                 <span class="min-w-0">
                   {t("editor.runAsAdmin")}
@@ -371,7 +422,11 @@ export function ItemEditorDialog(props: ItemEditorDialogProps) {
               </button>
               <button
                 type="button"
-                disabled={name().trim().length === 0 || saving()}
+                disabled={
+                  name().trim().length === 0 ||
+                  saving() ||
+                  (isScenarioMode() && usableSteps().length === 0)
+                }
                 onClick={submit}
                 class="rounded-sharp bg-signal px-4 py-1.5 text-label font-semibold text-canvas transition-opacity duration-100 hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
               >

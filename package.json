@@ -1,6 +1,6 @@
 {
   "name": "deskrun",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "A polished Windows 11 launcher built with Tauri and SolidJS.",
   "type": "module",
   "scripts": {

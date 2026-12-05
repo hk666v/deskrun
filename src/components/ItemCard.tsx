@@ -12,6 +12,7 @@ const FALLBACK_LABEL: Record<LaunchItem["kind"], string> = {
   folder: "DIR",
   url: "URL",
   command: "CMD",
+  scenario: "SCN",
 };
 
 /// The kind's color, as something the tile mixes down. It stays out of the
@@ -22,6 +23,7 @@ const KIND_TINT: Record<LaunchItem["kind"], string> = {
   folder: "var(--color-kind-folder)",
   url: "var(--color-kind-url)",
   command: "var(--color-kind-command)",
+  scenario: "var(--color-kind-scenario)",
 };
 
 interface ItemCardProps {
@@ -109,6 +111,9 @@ export function ItemCard(props: ItemCardProps) {
   });
 
   const targetValue = () => {
+    if (props.item.kind === "scenario") {
+      return t("card.steps", { count: props.item.steps?.length ?? 0 });
+    }
     if (props.item.kind !== "command") {
       return props.item.target;
     }
@@ -121,7 +126,11 @@ export function ItemCard(props: ItemCardProps) {
   /// longer than the animation, and the list would arrive after the typing.
   const rowDelay = () => `${Math.min(props.index, 6) * 12}ms`;
   const hasNote = () => notePreview().length > 0;
-  const hasPreviewDetails = () => props.item.kind === "command" || hasNote();
+  const hasPreviewDetails = () =>
+    props.item.kind === "command" ||
+    props.item.kind === "scenario" ||
+    hasNote() ||
+    (props.item.alias?.trim().length ?? 0) > 0;
   const compactTargetValue = () => targetValue().replace(/\s+/g, " ").trim();
   const listTargetValue = () => {
     const value = compactTargetValue();
@@ -262,6 +271,7 @@ export function ItemCard(props: ItemCardProps) {
           onDragOver={props.onDragOver}
           onDrop={props.onDrop}
           data-item-id={props.item.id}
+          data-layout="grid"
           aria-haspopup="menu"
           class={`group relative grid min-h-[128px] w-full min-w-0 grid-rows-[auto_minmax(0,1fr)] gap-3 overflow-hidden rounded-sharp border border-transparent bg-raised px-4 py-4 text-left surface-transition inner-highlight hover:-translate-y-0.5 hover:bg-raised-hover ${
             props.active
@@ -322,6 +332,7 @@ export function ItemCard(props: ItemCardProps) {
         onDragOver={props.onDragOver}
         onDrop={props.onDrop}
         data-item-id={props.item.id}
+        data-layout="list"
         aria-haspopup="menu"
         class={`group relative grid w-full min-w-0 grid-cols-[40px_minmax(0,1fr)_72px] items-stretch gap-3 row-rule border-b px-4 py-3 text-left surface-transition last:border-b-0 ${
           hasNote() ? "min-h-[72px]" : "min-h-[64px]"

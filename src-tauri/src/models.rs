@@ -8,6 +8,27 @@ pub enum LaunchItemKind {
     Folder,
     Url,
     Command,
+    /// An item whose target is a list of steps run in order.
+    Scenario,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum StepKind {
+    Exe,
+    Link,
+    Folder,
+    Url,
+    Command,
+}
+
+/// One step of a scenario. A step is not a library item, so it carries only the
+/// two fields a launch needs.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LaunchStep {
+    pub kind: StepKind,
+    pub target: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -26,6 +47,14 @@ pub struct LaunchItem {
     pub target: String,
     pub command: Option<String>,
     pub note: Option<String>,
+    /// Extra words the search box should also match, such as "browser web".
+    /// Older items predate it, so a missing field means no alias.
+    #[serde(default)]
+    pub alias: Option<String>,
+    /// The ordered steps a scenario runs. Empty for every other kind, and
+    /// defaulted so items written before scenarios existed still load.
+    #[serde(default)]
+    pub steps: Vec<LaunchStep>,
     pub fixed_args: Option<String>,
     #[serde(alias = "runtimeArgsTemplate")]
     pub runtime_args: Option<String>,
@@ -71,6 +100,10 @@ pub struct Settings {
     pub close_on_launch: bool,
     pub theme_mode: String,
     pub display_mode: String,
+    /// The accent palette the interface runs in: amber, blue, green or rose.
+    pub accent: String,
+    /// How tightly the list is packed: comfortable or compact.
+    pub density: String,
     pub window_width: u32,
     pub window_height: u32,
     pub window_x: Option<i32>,
@@ -126,6 +159,29 @@ pub const MAX_UI_SCALE: f64 = 1.4;
 pub const DEFAULT_FOCUS_SEARCH_KEY: &str = "Ctrl+S";
 pub const DEFAULT_TOGGLE_SIDEBAR_KEY: &str = "Ctrl+O";
 
+/// The accent palettes the interface offers. Anything else — an older config,
+/// a hand edit, a typo — falls back to amber rather than leaving the window
+/// with no accent at all.
+pub fn normalized_accent(value: &str) -> String {
+    let normalized = value.trim().to_ascii_lowercase();
+    if matches!(normalized.as_str(), "amber" | "blue" | "green" | "rose") {
+        normalized
+    } else {
+        "amber".to_string()
+    }
+}
+
+/// The two list densities. Comfortable is the designed size; compact tightens
+/// the shell, the rows and the grid gaps.
+pub fn normalized_density(value: &str) -> String {
+    let normalized = value.trim().to_ascii_lowercase();
+    if matches!(normalized.as_str(), "comfortable" | "compact") {
+        normalized
+    } else {
+        "comfortable".to_string()
+    }
+}
+
 /// A shortcut the launcher can bind: at least one modifier and then a key.
 ///
 /// A bare key is not one — binding "s" would eat every s typed into the search
@@ -180,6 +236,8 @@ impl Default for Settings {
             close_on_launch: true,
             theme_mode: "system".to_string(),
             display_mode: "grid".to_string(),
+            accent: "amber".to_string(),
+            density: "comfortable".to_string(),
             window_width: DEFAULT_WINDOW_WIDTH,
             window_height: DEFAULT_WINDOW_HEIGHT,
             window_x: None,
@@ -213,6 +271,9 @@ pub struct CreateItemPayload {
     pub name: Option<String>,
     pub command: Option<String>,
     pub note: Option<String>,
+    pub alias: Option<String>,
+    #[serde(default)]
+    pub steps: Vec<LaunchStep>,
     pub fixed_args: Option<String>,
     pub runtime_args: Option<String>,
     pub working_dir: Option<String>,
@@ -229,6 +290,8 @@ pub struct UpdateItemPayload {
     pub target: Option<String>,
     pub command: Option<String>,
     pub note: Option<Option<String>>,
+    pub alias: Option<Option<String>>,
+    pub steps: Option<Vec<LaunchStep>>,
     pub fixed_args: Option<Option<String>>,
     pub runtime_args: Option<Option<String>>,
     pub working_dir: Option<Option<String>>,
@@ -313,6 +376,16 @@ mod tests {
         let settings: Settings =
             serde_json::from_str(r#"{"hotkey":"Alt+Space","windowWidth":760}"#).unwrap();
         assert_eq!(settings.ui_scale, 1.0);
+        assert_eq!(settings.accent, "amber");
+        assert_eq!(settings.density, "comfortable");
+    }
+
+    #[test]
+    fn an_unknown_accent_or_density_falls_back_to_the_default() {
+        assert_eq!(normalized_accent("Blue"), "blue");
+        assert_eq!(normalized_accent("chartreuse"), "amber");
+        assert_eq!(normalized_density("Compact"), "compact");
+        assert_eq!(normalized_density(""), "comfortable");
     }
 
     #[test]

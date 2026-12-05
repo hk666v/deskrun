@@ -1,5 +1,5 @@
 import type { LaunchItem } from "../types";
-import { FAVORITES_VIEW_ID, RECENT_VIEW_ID } from "./views";
+import { FAVORITES_VIEW_ID, FREQUENT_VIEW_ID, RECENT_VIEW_ID } from "./views";
 
 export type ItemSectionId = "pinned" | "recent" | "unused";
 
@@ -8,17 +8,20 @@ export interface ItemSection {
   items: LaunchItem[];
 }
 
+/// Whether an item has ever been launched. The recent and frequent views, the
+/// sidebar counts and the search bands all mean the same thing by "used", so
+/// the answer lives here rather than being restated in each of them.
+export function hasBeenLaunched(item: LaunchItem): boolean {
+  return item.launchCount > 0 || item.lastLaunchedAt !== null;
+}
+
 /// Splits a list the way the launcher shows it: what the user pinned, then what
 /// they have actually run, then what they have not. Within a section the order
 /// is whatever the caller handed in, which is the user's own.
 export function groupItems(items: LaunchItem[]): ItemSection[] {
   const pinned = items.filter((item) => item.isFavorite);
-  const recent = items.filter(
-    (item) => !item.isFavorite && (item.launchCount > 0 || item.lastLaunchedAt !== null),
-  );
-  const unused = items.filter(
-    (item) => !item.isFavorite && item.launchCount === 0 && item.lastLaunchedAt === null,
-  );
+  const recent = items.filter((item) => !item.isFavorite && hasBeenLaunched(item));
+  const unused = items.filter((item) => !item.isFavorite && !hasBeenLaunched(item));
 
   // The heading is translated where it is drawn: this module stays free of the
   // locale so it can be reasoned about (and tested) as pure ordering.
@@ -60,6 +63,13 @@ export function compareItemsForView(
     return (
       (right.lastLaunchedAt ?? "").localeCompare(left.lastLaunchedAt ?? "") ||
       right.launchCount - left.launchCount ||
+      left.name.localeCompare(right.name)
+    );
+  }
+  if (view === FREQUENT_VIEW_ID) {
+    return (
+      right.launchCount - left.launchCount ||
+      (right.lastLaunchedAt ?? "").localeCompare(left.lastLaunchedAt ?? "") ||
       left.name.localeCompare(right.name)
     );
   }

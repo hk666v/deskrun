@@ -4,6 +4,7 @@ import type { LaunchItem } from "../types";
 export type EditorState =
   | { mode: "create-url"; item: null }
   | { mode: "create-command"; item: null }
+  | { mode: "create-scenario"; item: null }
   | { mode: "edit"; item: LaunchItem }
   | null;
 

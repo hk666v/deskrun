@@ -439,6 +439,24 @@ pub fn set_display_mode(
     Ok(storage.settings().clone())
 }
 
+#[tauri::command]
+pub fn set_accent(state: State<'_, SharedState>, accent: String) -> Result<Settings, String> {
+    let mut storage = state.lock()?;
+    storage
+        .set_accent(accent)
+        .map_err(|error| error.to_string())?;
+    Ok(storage.settings().clone())
+}
+
+#[tauri::command]
+pub fn set_density(state: State<'_, SharedState>, density: String) -> Result<Settings, String> {
+    let mut storage = state.lock()?;
+    storage
+        .set_density(density)
+        .map_err(|error| error.to_string())?;
+    Ok(storage.settings().clone())
+}
+
 /// Records the size the user dragged the window to. Returns only the settings,
 /// since nothing else can have changed and this runs while the mouse is moving.
 #[tauri::command]

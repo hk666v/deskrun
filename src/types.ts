@@ -1,5 +1,13 @@
-export type LaunchItemKind = "exe" | "link" | "folder" | "url" | "command";
+export type LaunchItemKind = "exe" | "link" | "folder" | "url" | "command" | "scenario";
 export type IconSource = "auto" | "custom";
+
+/// One step of a scenario. The first four are what the launcher already knows
+/// how to open; a step is not itself a library item, so it carries only the two
+/// fields a launch needs.
+export interface LaunchStep {
+  kind: "exe" | "link" | "folder" | "url" | "command";
+  target: string;
+}
 
 export interface LaunchItem {
   id: string;
@@ -8,6 +16,10 @@ export interface LaunchItem {
   target: string;
   command: string | null;
   note: string | null;
+  /** Extra words the search box should match, such as "browser web". */
+  alias?: string | null;
+  /** The ordered steps a scenario runs; empty for every other kind. */
+  steps?: LaunchStep[];
   fixedArgs: string | null;
   runtimeArgs: string | null;
   workingDir: string | null;
@@ -39,6 +51,8 @@ export interface Settings {
   closeOnLaunch: boolean;
   themeMode: "system";
   displayMode: "grid" | "list";
+  accent: "amber" | "blue" | "green" | "rose";
+  density: "comfortable" | "compact";
   windowWidth: number;
   windowHeight: number;
   windowX?: number | null;
@@ -92,6 +106,8 @@ export interface CreateItemPayload {
   name?: string;
   command?: string;
   note?: string | null;
+  alias?: string | null;
+  steps?: LaunchStep[];
   fixedArgs?: string | null;
   runtimeArgs?: string | null;
   workingDir?: string | null;
@@ -106,6 +122,8 @@ export interface UpdateItemPayload {
   target?: string;
   command?: string;
   note?: string | null;
+  alias?: string | null;
+  steps?: LaunchStep[];
   fixedArgs?: string | null;
   runtimeArgs?: string | null;
   workingDir?: string | null;

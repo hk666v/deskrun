@@ -42,17 +42,19 @@
   --color-scrim: rgb(4 6 10 / 0.55);
 
   /* Signal: the accent, and the warmer note it turns into across a gradient.
-     Reserved for selection and the single primary action. */
+     Reserved for selection and the single primary action.
+     The washes are derived from the two base colours with color-mix, so an
+     accent palette only has to name those two and every soft step follows. */
   --color-signal: #f2a93b;
   --color-signal-hot: #ff7a3c;
-  --color-signal-soft: rgb(242 169 59 / 0.1);
-  --color-signal-line: rgb(242 169 59 / 0.32);
+  --color-signal-soft: color-mix(in srgb, var(--color-signal) 10%, transparent);
+  --color-signal-line: color-mix(in srgb, var(--color-signal) 32%, transparent);
   /* For the glows: strong enough to read as light, weak enough not to become a
      second surface */
-  --color-signal-glow: rgb(255 138 60 / 0.34);
+  --color-signal-glow: color-mix(in srgb, var(--color-signal-hot) 34%, transparent);
   /* Between the two: the pointer's spotlight, which has to be visible on a row
      only 56px tall without turning the row into a highlight */
-  --color-signal-wash: rgb(242 169 59 / 0.2);
+  --color-signal-wash: color-mix(in srgb, var(--color-signal) 20%, transparent);
 
   /* Danger: destructive actions and errors only */
   --color-danger: #f4736f;
@@ -67,6 +69,7 @@
   --color-kind-folder: #e8c06a;
   --color-kind-url: #4fd1c5;
   --color-kind-command: #9ed94c;
+  --color-kind-scenario: #f0a6d0;
 
   /* Windows-native families — no webfonts, so no memory cost */
   --font-sans: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui,
@@ -110,6 +113,54 @@
   --animate-slide-in: slide-in-right 150ms var(--ease-sharp);
   --animate-summon: summon 150ms var(--ease-sharp);
   --animate-underline: underline 180ms var(--ease-sharp);
+}
+
+/* Accent palettes. The root carries `data-accent`, so swapping one attribute
+   recolours selection, focus and the primary action together. Only the two
+   base colours are named here; the soft/line/wash/glow steps are derived from
+   them in the theme, so every palette stays in step by construction. */
+:root[data-accent="blue"] {
+  --color-signal: #5b9dff;
+  --color-signal-hot: #7cc4ff;
+}
+
+:root[data-accent="green"] {
+  --color-signal: #4cc38a;
+  --color-signal-hot: #7ee2a8;
+}
+
+:root[data-accent="rose"] {
+  --color-signal: #f472a6;
+  --color-signal-hot: #ff8fb8;
+}
+
+/* Compact density: the same layout with less air. Comfortable is the designed
+   size, so only compact needs rules; the attributes are hooks the components
+   write where a change of size is genuinely wanted. */
+:root[data-density="compact"] [data-shell-body] {
+  padding: 12px;
+}
+
+:root[data-density="compact"] [data-item-grid] {
+  padding: 10px;
+}
+
+:root[data-density="compact"] [data-item-list] {
+  gap: 8px;
+}
+
+:root[data-density="compact"] [data-item-id][data-layout="grid"] {
+  min-height: 112px;
+  padding: 12px;
+}
+
+:root[data-density="compact"] [data-item-id][data-layout="list"] {
+  min-height: 60px;
+  padding: 6px 12px;
+}
+
+:root[data-density="compact"] [data-sidebar-row] {
+  height: 28px;
 }
 
 @keyframes fade-in {

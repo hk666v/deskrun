@@ -154,7 +154,10 @@ export function ItemGrid(props: ItemGridProps) {
         : t("grid.sectionUnused");
 
   return (
-    <div class="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-panel bg-surface p-3 inner-highlight">
+    <div
+      class="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-panel bg-surface p-3 inner-highlight"
+      data-item-grid
+    >
       <Show
         when={props.items.length > 0}
         fallback={
@@ -296,6 +299,7 @@ export function ItemGrid(props: ItemGridProps) {
           fallback={
             <div
               ref={gridRef}
+              data-item-list
               class={
                 props.viewMode === "list"
                   ? "flex min-h-0 flex-1 flex-col items-stretch overflow-y-auto overscroll-contain pr-2 [scrollbar-gutter:stable]"
@@ -315,7 +319,7 @@ export function ItemGrid(props: ItemGridProps) {
             </div>
           }
         >
-          <div class="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto overscroll-contain pr-2 [scrollbar-gutter:stable]">
+          <div class="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto overscroll-contain pr-2 [scrollbar-gutter:stable]" data-item-list>
             <For each={sections()}>
               {(section) => (
                 <section class="flex flex-col gap-2">

@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   DISCOVERY_VIEW_ID,
   FAVORITES_VIEW_ID,
+  FREQUENT_VIEW_ID,
   RECENT_VIEW_ID,
+  isComputedView,
   stepView,
   viewIds,
 } from "./views";
@@ -19,6 +21,7 @@ describe("viewIds", () => {
       null,
       FAVORITES_VIEW_ID,
       RECENT_VIEW_ID,
+      FREQUENT_VIEW_ID,
       DISCOVERY_VIEW_ID,
       "g-system",
       "g-misc",
@@ -26,7 +29,23 @@ describe("viewIds", () => {
   });
 
   it("is the built-in views alone when there are no groups", () => {
-    expect(viewIds([])).toHaveLength(4);
+    expect(viewIds([])).toHaveLength(5);
+  });
+});
+
+describe("isComputedView", () => {
+  it("knows the built-in computed views from groups and from All items", () => {
+    for (const id of [
+      FAVORITES_VIEW_ID,
+      RECENT_VIEW_ID,
+      FREQUENT_VIEW_ID,
+      DISCOVERY_VIEW_ID,
+    ]) {
+      expect(isComputedView(id)).toBe(true);
+    }
+
+    expect(isComputedView(null)).toBe(false);
+    expect(isComputedView("g-system")).toBe(false);
   });
 });
 
@@ -35,6 +54,7 @@ describe("stepView", () => {
 
   it("walks one tab at a time", () => {
     expect(stepView(ids, FAVORITES_VIEW_ID, 1)).toBe(RECENT_VIEW_ID);
+    expect(stepView(ids, RECENT_VIEW_ID, 1)).toBe(FREQUENT_VIEW_ID);
     expect(stepView(ids, RECENT_VIEW_ID, -1)).toBe(FAVORITES_VIEW_ID);
   });
 

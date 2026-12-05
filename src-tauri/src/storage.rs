@@ -13,10 +13,10 @@ use uuid::Uuid;
 use crate::{
     icons,
     models::{
-        normalized_shortcut, normalized_ui_scale, BootstrapData, ConfigDirectoryInfo,
-        CreateItemPayload, DiscoveryCandidateImport, Group, IconSource, LaunchItem, LaunchItemKind,
-        PersistedItems, Settings, UpdateItemPayload, WindowSizeLimits, DEFAULT_FOCUS_SEARCH_KEY,
-        DEFAULT_TOGGLE_SIDEBAR_KEY,
+        normalized_accent, normalized_density, normalized_shortcut, normalized_ui_scale,
+        BootstrapData, ConfigDirectoryInfo, CreateItemPayload, DiscoveryCandidateImport, Group,
+        IconSource, LaunchItem, LaunchItemKind, LaunchStep, PersistedItems, Settings,
+        UpdateItemPayload, WindowSizeLimits, DEFAULT_FOCUS_SEARCH_KEY, DEFAULT_TOGGLE_SIDEBAR_KEY,
     },
 };
 
@@ -389,6 +389,18 @@ impl StorageState {
         self.persist_settings()
     }
 
+    pub fn set_accent(&mut self, accent: String) -> Result<()> {
+        self.settings.accent = normalized_accent(&accent);
+        self.settings_dirty = true;
+        self.persist_settings()
+    }
+
+    pub fn set_density(&mut self, density: String) -> Result<()> {
+        self.settings.density = normalized_density(&density);
+        self.settings_dirty = true;
+        self.persist_settings()
+    }
+
     pub fn set_window_size(
         &mut self,
         width: u32,
@@ -512,6 +524,11 @@ impl StorageState {
             _ => payload.target,
         };
 
+        let steps = normalize_steps(payload.steps);
+        if matches!(kind, LaunchItemKind::Scenario) && steps.is_empty() {
+            return Err(anyhow!("a scenario needs at least one step"));
+        }
+
         if matches!(kind, LaunchItemKind::Command)
             && command
                 .as_deref()
@@ -530,6 +547,8 @@ impl StorageState {
             target,
             command,
             note: normalize_optional_text(payload.note),
+            alias: normalize_optional_text(payload.alias),
+            steps,
             fixed_args: normalize_optional_text(payload.fixed_args),
             runtime_args: normalize_optional_text(payload.runtime_args),
             working_dir: payload.working_dir.and_then(normalize_text),
@@ -581,6 +600,8 @@ impl StorageState {
                 name: Some(default_name_for_path(&path)),
                 command: None,
                 note: None,
+                alias: None,
+                steps: Vec::new(),
                 fixed_args: None,
                 runtime_args: None,
                 working_dir: None,
@@ -632,6 +653,8 @@ impl StorageState {
                 name: Some(candidate.name),
                 command: None,
                 note: None,
+                alias: None,
+                steps: Vec::new(),
                 fixed_args: None,
                 runtime_args: None,
                 working_dir: None,
@@ -696,6 +719,18 @@ impl StorageState {
 
         if let Some(note) = payload.note {
             item.note = note.and_then(normalize_text);
+        }
+
+        if let Some(alias) = payload.alias {
+            item.alias = alias.and_then(normalize_text);
+        }
+
+        if let Some(steps) = payload.steps {
+            let steps = normalize_steps(steps);
+            if matches!(item.kind, LaunchItemKind::Scenario) && steps.is_empty() {
+                return Err(anyhow!("a scenario needs at least one step"));
+            }
+            item.steps = steps;
         }
 
         if let Some(fixed_args) = payload.fixed_args {
@@ -972,6 +1007,18 @@ impl StorageState {
             changed = true;
         }
 
+        let accent = normalized_accent(&self.settings.accent);
+        if self.settings.accent != accent {
+            self.settings.accent = accent;
+            changed = true;
+        }
+
+        let density = normalized_density(&self.settings.density);
+        if self.settings.density != density {
+            self.settings.density = density;
+            changed = true;
+        }
+
         // A scale that would make the window unusable is not worth honouring:
         // the interface has no way back to a sane size from inside itself.
         let scale = normalized_ui_scale(self.settings.ui_scale);
@@ -1203,8 +1250,29 @@ fn default_name_for_path(path: &Path) -> String {
 fn default_name_for_target(kind: &LaunchItemKind, target: &str) -> String {
     match kind {
         LaunchItemKind::Url | LaunchItemKind::Command => target.to_string(),
+        LaunchItemKind::Scenario => "Scenario".to_string(),
         _ => default_name_for_path(Path::new(target)),
     }
+}
+
+/// Drops steps that name nothing and trims the rest. An empty step is a row the
+/// user added and never filled in, which is not a reason to refuse the save as
+/// long as at least one real step remains.
+fn normalize_steps(steps: Vec<LaunchStep>) -> Vec<LaunchStep> {
+    steps
+        .into_iter()
+        .filter_map(|step| {
+            let target = step.target.trim().to_string();
+            if target.is_empty() {
+                None
+            } else {
+                Some(LaunchStep {
+                    kind: step.kind,
+                    target,
+                })
+            }
+        })
+        .collect()
 }
 
 /// `Foo` -> `Foo (2)`, skipping any name already taken. An existing ` (n)`
@@ -1424,6 +1492,7 @@ fn same_directory(left: &Path, right: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::StepKind;
 
     #[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
     struct Sample {
@@ -1498,6 +1567,38 @@ mod tests {
         assert_eq!(
             item_target_key(" C:/Apps/Foo.EXE "),
             item_target_key("c:\\apps\\foo.exe")
+        );
+    }
+
+    #[test]
+    fn scenario_steps_are_trimmed_and_blank_ones_dropped() {
+        let steps = normalize_steps(vec![
+            LaunchStep {
+                kind: StepKind::Exe,
+                target: "  C:\\apps\\Foo.exe  ".into(),
+            },
+            LaunchStep {
+                kind: StepKind::Url,
+                target: "   ".into(),
+            },
+            LaunchStep {
+                kind: StepKind::Command,
+                target: " echo hi ".into(),
+            },
+        ]);
+
+        assert_eq!(
+            steps,
+            vec![
+                LaunchStep {
+                    kind: StepKind::Exe,
+                    target: "C:\\apps\\Foo.exe".into(),
+                },
+                LaunchStep {
+                    kind: StepKind::Command,
+                    target: "echo hi".into(),
+                },
+            ]
         );
     }
 

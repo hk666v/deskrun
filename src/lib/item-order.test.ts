@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { displayOrder, groupItems } from "./item-order";
+import { displayOrder, groupItems, hasBeenLaunched, sortItemsForView } from "./item-order";
+import { FREQUENT_VIEW_ID } from "./views";
 import type { LaunchItem } from "../types";
 
 function item(name: string, overrides: Partial<LaunchItem> = {}): LaunchItem {
@@ -29,6 +30,16 @@ function item(name: string, overrides: Partial<LaunchItem> = {}): LaunchItem {
 }
 
 const names = (items: LaunchItem[]) => items.map((entry) => entry.name);
+
+describe("hasBeenLaunched", () => {
+  it("counts either a launch count or a timestamp as used", () => {
+    expect(hasBeenLaunched(item("count", { launchCount: 2 }))).toBe(true);
+    expect(
+      hasBeenLaunched(item("stamp", { lastLaunchedAt: "2026-01-02T00:00:00Z" })),
+    ).toBe(true);
+    expect(hasBeenLaunched(item("never"))).toBe(false);
+  });
+});
 
 describe("groupItems", () => {
   it("puts pinned first, then what has been run, then what has not", () => {
@@ -91,5 +102,25 @@ describe("displayOrder", () => {
     ];
 
     expect(displayOrder(items, true)).toHaveLength(items.length);
+  });
+});
+
+describe("sortItemsForView", () => {
+  it("leads the frequent view with the most launched, then the most recent", () => {
+    const items = [
+      item("rare", { launchCount: 1, lastLaunchedAt: "2026-01-05T00:00:00Z" }),
+      item("often", { launchCount: 9 }),
+      item("never"),
+      item("tie-old", { launchCount: 3, lastLaunchedAt: "2026-01-01T00:00:00Z" }),
+      item("tie-new", { launchCount: 3, lastLaunchedAt: "2026-01-03T00:00:00Z" }),
+    ];
+
+    expect(names(sortItemsForView(items, FREQUENT_VIEW_ID))).toEqual([
+      "often",
+      "tie-new",
+      "tie-old",
+      "rare",
+      "never",
+    ]);
   });
 });

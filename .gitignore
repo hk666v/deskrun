@@ -23,6 +23,10 @@ pnpm-debug.log*
 Thumbs.db
 desktop.ini
 
+# Agent scratch space
+.trae/
+.trae-html-share-packages/
+
 # Claude Code
 # settings.local.json holds per-machine permission grants. Project-level
 # config such as .claude/launch.json stays tracked.

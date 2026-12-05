@@ -3,7 +3,21 @@ import { t } from "./i18n";
 
 export const FAVORITES_VIEW_ID = "__favorites__";
 export const RECENT_VIEW_ID = "__recent__";
+export const FREQUENT_VIEW_ID = "__frequent__";
 export const DISCOVERY_VIEW_ID = "__discovery__";
+
+/// The built-in views the launcher computes from the whole library rather than
+/// from a group. They share the rules that follow from that: they are not
+/// draggable and they are not split into sections. Keeping the set in one place
+/// means a new built-in view cannot be half-wired into those rules.
+export function isComputedView(id: string | null): boolean {
+  return (
+    id === FAVORITES_VIEW_ID ||
+    id === RECENT_VIEW_ID ||
+    id === FREQUENT_VIEW_ID ||
+    id === DISCOVERY_VIEW_ID
+  );
+}
 
 /// The built-in views in the order their tabs are drawn. `null` is every item
 /// there is, whichever group it belongs to — it is the absence of a group rather
@@ -16,6 +30,7 @@ export const SYSTEM_VIEWS: Array<{ id: string | null; label: string }> = [
   { id: null, label: t("view.allItems") },
   { id: FAVORITES_VIEW_ID, label: t("view.favorites") },
   { id: RECENT_VIEW_ID, label: t("view.recent") },
+  { id: FREQUENT_VIEW_ID, label: t("view.frequent") },
   { id: DISCOVERY_VIEW_ID, label: t("view.discovery") },
 ];
 
