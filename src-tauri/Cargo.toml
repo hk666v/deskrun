@@ -1,6 +1,6 @@
 [package]
 name = "deskrun"
-version = "0.2.0"
+version = "0.2.1"
 description = "DeskRun is a polished Windows launcher built with Tauri."
 authors = ["OpenAI"]
 edition = "2021"
