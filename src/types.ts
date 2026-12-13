@@ -53,6 +53,12 @@ export interface Settings {
   displayMode: "grid" | "list";
   accent: "amber" | "blue" | "green" | "rose";
   density: "comfortable" | "compact";
+  /**
+   * The look of the launcher. Each one is a set of tokens in `index.css`, so a
+   * theme never reaches into a component; Fluent additionally asks the OS for a
+   * backdrop behind the window.
+   */
+  theme: "instrument" | "swiss" | "fluent" | "light";
   windowWidth: number;
   windowHeight: number;
   windowX?: number | null;
@@ -67,6 +73,9 @@ export interface Settings {
   focusSearchKey: string;
   /** The key that shows or hides the group column, as "Ctrl+O". */
   toggleSidebarKey: string;
+  /** The keys that walk the selection, one per direction. */
+  selectNextKey: string;
+  selectPreviousKey: string;
 }
 
 export interface ConfigDirectoryInfo {

@@ -22,6 +22,7 @@ import {
   syncWindowSize,
   toggleFavorite,
   updateItem,
+  windowBackdropActive,
 } from "./lib/commands";
 import { GroupSidebar } from "./components/GroupSidebar";
 import { DiscoveryPanel } from "./components/DiscoveryPanel";
@@ -72,6 +73,7 @@ const DEFAULT_SETTINGS: Settings = {
   displayMode: "grid",
   accent: "amber",
   density: "comfortable",
+  theme: "instrument",
   windowWidth: 760,
   windowHeight: 560,
   followCursorMonitor: true,
@@ -80,6 +82,8 @@ const DEFAULT_SETTINGS: Settings = {
   // Only until bootstrap answers: the real defaults live in the backend.
   focusSearchKey: "Ctrl+S",
   toggleSidebarKey: "Ctrl+O",
+  selectNextKey: "",
+  selectPreviousKey: "",
 };
 
 const DEFAULT_CONFIG_DIRECTORY: ConfigDirectoryInfo = {
@@ -196,12 +200,37 @@ function App() {
 
   const isGroupExpanded = (groupId: string) => !collapsedGroups().has(groupId);
 
-  // Accent and density are two attributes on the root: the palettes and the
-  // compact overrides live in CSS, so switching either is a single write.
+  // Accent, density and theme are attributes on the root: the palettes, the
+  // compact overrides and the three looks all live in CSS, so switching one is
+  // a single write and no component has to know a theme exists.
   createEffect(() => {
     const root = document.documentElement;
     root.dataset.accent = settings().accent;
     root.dataset.density = settings().density;
+    root.dataset.theme = settings().theme;
+  });
+
+  /// Whether the OS is painting a backdrop behind the window. Only the Fluent
+  /// theme asks for one, and only where the OS can paint it; the attribute is
+  /// what lets the stylesheet choose between panes of that backdrop and the
+  /// opaque base it falls back to.
+  const [backdrop, setBackdrop] = createSignal(false);
+
+  createEffect(() => {
+    // The answer depends on the theme, so the question is asked again whenever
+    // it changes — and not at all for the two themes that never want one.
+    if (settings().theme !== "fluent") {
+      setBackdrop(false);
+      return;
+    }
+
+    void windowBackdropActive()
+      .then(setBackdrop)
+      .catch(() => setBackdrop(false));
+  });
+
+  createEffect(() => {
+    document.documentElement.dataset.backdrop = backdrop() ? "mica" : "none";
   });
 
   /// Opening and closing a branch. Handing back the same set when nothing

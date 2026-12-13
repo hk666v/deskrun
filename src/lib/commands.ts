@@ -127,6 +127,14 @@ export function setToggleSidebarKey(value: string) {
   return invoke<Settings>("set_toggle_sidebar_key", { value });
 }
 
+export function setSelectNextKey(value: string) {
+  return invoke<Settings>("set_select_next_key", { value });
+}
+
+export function setSelectPreviousKey(value: string) {
+  return invoke<Settings>("set_select_previous_key", { value });
+}
+
 export function setDisplayMode(displayMode: "grid" | "list") {
   return invoke<Settings>("set_display_mode", { displayMode });
 }
@@ -137,6 +145,17 @@ export function setAccent(accent: Settings["accent"]) {
 
 export function setDensity(density: Settings["density"]) {
   return invoke<Settings>("set_density", { density });
+}
+
+export function setTheme(theme: Settings["theme"]) {
+  return invoke<Settings>("set_theme", { theme });
+}
+
+/// Whether the OS is painting a backdrop behind the window right now. Applying
+/// an effect reports no failure of its own, so the interface asks instead of
+/// assuming.
+export function windowBackdropActive() {
+  return invoke<boolean>("window_backdrop_active");
 }
 
 export function syncWindowSize(width: number, height: number) {

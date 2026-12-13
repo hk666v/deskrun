@@ -474,8 +474,11 @@ export function GroupSidebar(props: GroupSidebarProps) {
       // and would otherwise swallow the first row's clicks.
       class="sidebar-glass relative z-chrome flex w-[196px] shrink-0 flex-col overflow-hidden rounded-panel p-2"
     >
-      <div class="pointer-events-none absolute inset-0 rounded-panel bg-[radial-gradient(120%_70%_at_8%_-12%,rgb(255_255_255/0.07),transparent_58%)]" />
-      <div class="pointer-events-none absolute inset-y-8 right-0 z-10 w-px bg-gradient-to-b from-transparent via-white/10 to-transparent" />
+      <div
+        data-sidebar-glow
+        class="pointer-events-none absolute inset-0 rounded-panel bg-[radial-gradient(120%_70%_at_8%_-12%,rgb(255_255_255/0.07),transparent_58%)]"
+      />
+      <div class="pointer-events-none absolute inset-y-8 right-0 z-10 w-px bg-gradient-to-b from-transparent via-line-strong to-transparent" />
 
       {/* The wordmark lives here now: the content column starts with the search
           field, which is what a launcher is for. The collapse control is next to

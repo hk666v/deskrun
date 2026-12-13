@@ -31,6 +31,8 @@ function nav(overrides: Partial<NavigationFacts> = {}): NavigationFacts {
     hasConfirmation: false,
     matchesToggleSidebar: false,
     matchesFocusSearch: false,
+    matchesSelectNext: false,
+    matchesSelectPrevious: false,
     ...overrides,
   };
 }
@@ -205,6 +207,41 @@ describe("decideKeyAction", () => {
       delta: 1,
       focusSearch: false,
     });
+  });
+
+  it("walks on the user's own selection keys, caret back in the search box", () => {
+    expect(
+      decideKeyAction(key({ key: "j", ctrlKey: true }), nav({ matchesSelectNext: true })),
+    ).toEqual({ type: "step-vertical", delta: 1, focusSearch: true });
+    expect(
+      decideKeyAction(key({ key: "k", ctrlKey: true }), nav({ matchesSelectPrevious: true })),
+    ).toEqual({ type: "step-vertical", delta: -1, focusSearch: true });
+  });
+
+  it("stands down for the user's keys while an overlay is open", () => {
+    expect(
+      decideKeyAction(key({ key: "j", ctrlKey: true }), nav({
+        overlay: "editor",
+        matchesSelectNext: true,
+      })),
+    ).toEqual({ type: "ignore" });
+  });
+
+  it("keeps the arrows walking whatever extra key is bound", () => {
+    expect(
+      decideKeyAction(key({ key: "ArrowDown" }), nav({ matchesSelectNext: true })),
+    ).toEqual({ type: "step-vertical", delta: 1, focusSearch: false });
+    expect(
+      decideKeyAction(key({ key: "ArrowUp" }), nav({ matchesSelectPrevious: true })),
+    ).toEqual({ type: "step-vertical", delta: -1, focusSearch: false });
+  });
+
+  it("keeps an arrow for a textarea whatever is bound", () => {
+    expect(
+      decideKeyAction(key({ key: "ArrowDown", focus: "textarea" }), nav({
+        matchesSelectNext: true,
+      })),
+    ).toEqual({ type: "ignore" });
   });
 
   it("turns Tab into the same walk as down, back in the search box", () => {

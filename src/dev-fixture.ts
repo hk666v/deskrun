@@ -177,6 +177,9 @@ export function fixtureBootstrap(
   hotkey = "Alt+Space",
   accent: Settings["accent"] = "amber",
   density: Settings["density"] = "comfortable",
+  theme: Settings["theme"] = "instrument",
+  selectNextKey = "",
+  selectPreviousKey = "",
 ): BootstrapData {
   return {
     // Copies, not the arrays themselves: the shim's mutating handlers push into
@@ -192,6 +195,7 @@ export function fixtureBootstrap(
       displayMode,
       accent,
       density,
+      theme,
       windowWidth: 760,
       windowHeight: 560,
       windowX: null,
@@ -201,6 +205,8 @@ export function fixtureBootstrap(
       sidebarCollapsed,
       focusSearchKey,
       toggleSidebarKey,
+      selectNextKey,
+      selectPreviousKey,
     },
     configDirectory: {
       currentPath: "C:\\Users\\Administrator\\AppData\\Roaming\\com.deskrun.desktop",

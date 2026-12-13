@@ -19,7 +19,7 @@ import {
   fixtureGroups,
   fixtureItems,
 } from "./dev-fixture";
-import { isUsableShortcut } from "./lib/shortcuts";
+import { isUsableSelectKey, isUsableShortcut } from "./lib/shortcuts";
 
 declare global {
   interface Window {
@@ -45,9 +45,13 @@ if (import.meta.env.DEV && !window.__TAURI_INTERNALS__) {
   let sidebarCollapsed = false;
   let focusSearchKey = "Ctrl+S";
   let toggleSidebarKey = "Ctrl+O";
+  // No extra keys to begin with: the arrows and Tab already walk.
+  let selectNextKey = "";
+  let selectPreviousKey = "";
   let hotkey = "Alt+Space";
   let accent: "amber" | "blue" | "green" | "rose" = "amber";
   let density: "comfortable" | "compact" = "comfortable";
+  let theme: "instrument" | "swiss" | "fluent" = "instrument";
 
   const bootstrap = () =>
     fixtureBootstrap(
@@ -60,6 +64,9 @@ if (import.meta.env.DEV && !window.__TAURI_INTERNALS__) {
       hotkey,
       accent,
       density,
+      theme,
+      selectNextKey,
+      selectPreviousKey,
     );
 
   // Every settings command answers with the settings and nothing else — the
@@ -83,6 +90,13 @@ if (import.meta.env.DEV && !window.__TAURI_INTERNALS__) {
       density = args.density as typeof density;
       return currentSettings();
     },
+    set_theme: (args) => {
+      theme = args.theme as typeof theme;
+      return currentSettings();
+    },
+    // A browser tab has nothing behind it to blur, so the Fluent theme renders
+    // with its opaque base here — the same fallback Windows 10 gets.
+    window_backdrop_active: () => false,
     set_hotkey: (args) => {
       // A real registration can be refused by the OS; nothing here can be, so
       // whatever was pressed is taken.
@@ -123,6 +137,21 @@ if (import.meta.env.DEV && !window.__TAURI_INTERNALS__) {
       const value = String(args.value);
       if (isUsableShortcut(value)) {
         toggleSidebarKey = value;
+      }
+      return currentSettings();
+    },
+    // An empty value clears the extra key; anything else has to be bindable.
+    set_select_next_key: (args) => {
+      const value = String(args.value);
+      if (value.length === 0 || isUsableSelectKey(value)) {
+        selectNextKey = value;
+      }
+      return currentSettings();
+    },
+    set_select_previous_key: (args) => {
+      const value = String(args.value);
+      if (value.length === 0 || isUsableSelectKey(value)) {
+        selectPreviousKey = value;
       }
       return currentSettings();
     },

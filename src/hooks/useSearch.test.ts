@@ -47,6 +47,7 @@ const settings: Settings = {
   displayMode: "grid",
   accent: "amber",
   density: "comfortable",
+  theme: "instrument",
   windowWidth: 760,
   windowHeight: 560,
   followCursorMonitor: true,
@@ -54,6 +55,8 @@ const settings: Settings = {
   sidebarCollapsed: false,
   focusSearchKey: "Ctrl+S",
   toggleSidebarKey: "Ctrl+O",
+  selectNextKey: "",
+  selectPreviousKey: "",
 };
 
 interface HarnessOptions {

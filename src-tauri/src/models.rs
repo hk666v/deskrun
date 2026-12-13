@@ -131,6 +131,9 @@ pub struct Settings {
     pub accent: String,
     /// How tightly the list is packed: comfortable or compact.
     pub density: String,
+    /// The look of the launcher: instrument, swiss or fluent. Each one is a set
+    /// of tokens in `index.css`, so a theme never reaches into a component.
+    pub theme: String,
     pub window_width: u32,
     pub window_height: u32,
     pub window_x: Option<i32>,
@@ -148,6 +151,12 @@ pub struct Settings {
     /// hiding the group column.
     pub focus_search_key: String,
     pub toggle_sidebar_key: String,
+    /// Extra keys that walk the selection, one per direction, on top of the
+    /// arrows and Tab, which always work. Empty means none. Unlike the two
+    /// above these may be bare, because an arrow or a page key cannot be typed
+    /// into the search field.
+    pub select_next_key: String,
+    pub select_previous_key: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -247,6 +256,111 @@ pub fn normalized_shortcut(value: &str, fallback: &str) -> String {
     parts.join("+")
 }
 
+pub const DEFAULT_THEME: &str = "instrument";
+
+/// The themes the interface ships: the original "precision instrument" look,
+/// a flat Swiss minimal one, one that follows Windows 11's material language,
+/// and a light "paper" one. Anything else — an older config, a hand edit —
+/// falls back to the default rather than leaving the window with no theme.
+pub fn normalized_theme(value: &str) -> String {
+    let normalized = value.trim().to_ascii_lowercase();
+    if matches!(
+        normalized.as_str(),
+        "instrument" | "swiss" | "fluent" | "light"
+    ) {
+        normalized
+    } else {
+        DEFAULT_THEME.to_string()
+    }
+}
+
+/// An extra key for walking the selection, or an empty string when there is
+/// none — which is also what an unusable value falls back to, since the arrows
+/// and Tab already walk the list.
+///
+/// The same shape as `normalized_shortcut`, with one addition: a key that
+/// cannot be typed needs no modifier, so an arrow, a page key or a function
+/// key is accepted on its own. The keys the launcher already answers to are
+/// refused whatever the modifiers, because binding one of them would take away
+/// launching, the Escape layers, the two panes, the context menu or the caret.
+pub fn normalized_select_key(value: &str) -> String {
+    const RESERVED: [&str; 9] = [
+        "enter",
+        "escape",
+        "arrowleft",
+        "arrowright",
+        "contextmenu",
+        "backspace",
+        "delete",
+        "home",
+        "end",
+    ];
+
+    let parts: Vec<&str> = value
+        .split('+')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .collect();
+    if parts.is_empty() {
+        return String::new();
+    }
+
+    let key = parts[parts.len() - 1];
+    let modifiers = &parts[..parts.len() - 1];
+    let lowered_key = key.to_ascii_lowercase();
+
+    let is_modifier = |part: &str| {
+        matches!(
+            part.to_ascii_lowercase().as_str(),
+            "ctrl" | "control" | "alt" | "shift" | "meta" | "cmd" | "super" | "win"
+        )
+    };
+    if is_modifier(key) || modifiers.iter().any(|part| !is_modifier(part)) {
+        return String::new();
+    }
+    if RESERVED.contains(&lowered_key.as_str()) {
+        return String::new();
+    }
+
+    let carries_ctrl_or_alt = modifiers.iter().any(|part| {
+        matches!(
+            part.to_ascii_lowercase().as_str(),
+            "ctrl" | "control" | "alt"
+        )
+    });
+    let is_function_key = lowered_key
+        .strip_prefix('f')
+        .and_then(|digits| digits.parse::<u8>().ok())
+        .is_some_and(|number| (1..=24).contains(&number));
+    let bare_is_safe = matches!(
+        lowered_key.as_str(),
+        "arrowup" | "arrowdown" | "pageup" | "pagedown" | "insert" | "tab"
+    ) || is_function_key;
+
+    if !carries_ctrl_or_alt && !bare_is_safe {
+        return String::new();
+    }
+
+    // Written back in one fixed order, so two spellings of the same
+    // combination cannot both be stored.
+    let mut written = Vec::new();
+    for (canonical, names) in [
+        ("Ctrl", &["ctrl", "control"][..]),
+        ("Alt", &["alt"][..]),
+        ("Shift", &["shift"][..]),
+        ("Meta", &["meta", "cmd", "super", "win"][..]),
+    ] {
+        if modifiers
+            .iter()
+            .any(|part| names.contains(&part.to_ascii_lowercase().as_str()))
+        {
+            written.push(canonical.to_string());
+        }
+    }
+    written.push(key.to_string());
+    written.join("+")
+}
+
 pub fn normalized_ui_scale(scale: f64) -> f64 {
     if !scale.is_finite() {
         return 1.0;
@@ -265,6 +379,7 @@ impl Default for Settings {
             display_mode: "grid".to_string(),
             accent: "amber".to_string(),
             density: "comfortable".to_string(),
+            theme: DEFAULT_THEME.to_string(),
             window_width: DEFAULT_WINDOW_WIDTH,
             window_height: DEFAULT_WINDOW_HEIGHT,
             window_x: None,
@@ -274,6 +389,9 @@ impl Default for Settings {
             sidebar_collapsed: false,
             focus_search_key: DEFAULT_FOCUS_SEARCH_KEY.to_string(),
             toggle_sidebar_key: DEFAULT_TOGGLE_SIDEBAR_KEY.to_string(),
+            // No extra key to begin with: the arrows and Tab already walk.
+            select_next_key: String::new(),
+            select_previous_key: String::new(),
         }
     }
 }
@@ -422,6 +540,69 @@ mod tests {
         assert_eq!(normalized_accent("chartreuse"), "amber");
         assert_eq!(normalized_density("Compact"), "compact");
         assert_eq!(normalized_density(""), "comfortable");
+    }
+
+    #[test]
+    fn a_known_theme_is_kept_and_anything_else_falls_back() {
+        assert_eq!(normalized_theme("Swiss"), "swiss");
+        assert_eq!(normalized_theme(" fluent "), "fluent");
+        assert_eq!(normalized_theme("LIGHT"), "light");
+        assert_eq!(normalized_theme("instrument"), "instrument");
+        // An older config has no theme at all, and a hand edit can name one
+        // that does not exist; neither may leave the window unstyled.
+        assert_eq!(normalized_theme(""), DEFAULT_THEME);
+        assert_eq!(normalized_theme("neon"), DEFAULT_THEME);
+    }
+
+    #[test]
+    fn a_select_key_may_be_bare_when_it_cannot_be_typed() {
+        assert_eq!(normalized_select_key("ArrowDown"), "ArrowDown");
+        assert_eq!(normalized_select_key(" pagedown "), "pagedown");
+        assert_eq!(normalized_select_key("F5"), "F5");
+        assert_eq!(normalized_select_key("Tab"), "Tab");
+    }
+
+    #[test]
+    fn a_select_key_that_can_be_typed_still_needs_ctrl_or_alt() {
+        assert_eq!(normalized_select_key("j"), "");
+        assert_eq!(normalized_select_key("Shift+J"), "");
+        assert_eq!(normalized_select_key("Space"), "");
+        assert_eq!(normalized_select_key("Ctrl+J"), "Ctrl+J");
+        assert_eq!(normalized_select_key("alt+ k "), "Alt+k");
+    }
+
+    #[test]
+    fn no_key_at_all_is_no_key() {
+        // The setting is an extra binding, so empty is a value rather than a
+        // missing one.
+        assert_eq!(normalized_select_key(""), "");
+        assert_eq!(normalized_select_key("   "), "");
+    }
+
+    #[test]
+    fn a_select_key_the_launcher_already_owns_is_refused() {
+        for value in [
+            "Enter",
+            "Ctrl+Enter",
+            "Escape",
+            "ArrowLeft",
+            "ArrowRight",
+            "ContextMenu",
+            "Backspace",
+            "Delete",
+            "Home",
+            "End",
+            "Ctrl",
+            "Ctrl+Banana+J",
+        ] {
+            assert_eq!(normalized_select_key(value), "", "{value}");
+        }
+    }
+
+    #[test]
+    fn a_select_key_is_written_in_one_fixed_order() {
+        assert_eq!(normalized_select_key("Shift+Ctrl+K"), "Ctrl+Shift+K");
+        assert_eq!(normalized_select_key("Ctrl+Shift+K"), "Ctrl+Shift+K");
     }
 
     #[test]

@@ -73,6 +73,7 @@ export const en = {
   "app.closeOnLaunchOn": "Hide after launch enabled",
   "app.closeOnLaunchOff": "Hide after launch disabled",
   "app.settingError": "Could not change that setting",
+  "app.themeError": "Could not change the theme",
   "app.followCursorOn": "Opening on the monitor with the pointer",
   "app.followCursorOff": "Reusing the last window position",
   "app.listEnabled": "List view enabled",
@@ -120,6 +121,11 @@ export const en = {
   "settings.globalHotkey": "Global hotkey",
   "settings.focusSearch": "Focus the search box",
   "settings.toggleSidebar": "Show or hide the groups",
+  "settings.selectNext": "Next item (extra key)",
+  "settings.selectPrevious": "Previous item (extra key)",
+  "settings.selectNone": "None — arrows and Tab still work",
+  "settings.selectHint":
+    "The arrows and Tab always walk the list; these are extra keys on top. Press Delete in a field to clear it.",
   "settings.launchAtLogin": "Launch at login",
   "settings.hideAfterLaunch": "Hide after launch",
   "settings.followPointer": "Follow the pointer",
@@ -131,6 +137,13 @@ export const en = {
   "settings.list": "List",
   "settings.accent": "Accent",
   "settings.accentHint": "The colour selection and primary actions use.",
+  "settings.theme": "Theme",
+  "settings.themeHint":
+    "The look of the launcher. Fluent uses the Windows 11 backdrop behind the window.",
+  "settings.themeInstrument": "Instrument",
+  "settings.themeSwiss": "Swiss",
+  "settings.themeFluent": "Fluent",
+  "settings.themeLight": "Light",
   "settings.accentAmber": "Amber",
   "settings.accentBlue": "Blue",
   "settings.accentGreen": "Green",
@@ -281,6 +294,8 @@ export const en = {
 
   "shortcut.press": "Press the combination",
   "shortcut.needsCtrlAlt": "Needs Ctrl or Alt",
+  "shortcut.needsSelectKey":
+    "Needs Ctrl or Alt, or a key that cannot be typed (arrows, Page Up/Down, F-keys)",
 
   "group.newInside": "New group inside",
   "group.rename": "Rename",
@@ -390,6 +405,7 @@ const zh: Record<I18nKey, string> = {
   "app.closeOnLaunchOn": "已启用启动后隐藏",
   "app.closeOnLaunchOff": "已停用启动后隐藏",
   "app.settingError": "无法更改该设置",
+  "app.themeError": "无法切换主题",
   "app.followCursorOn": "将在指针所在显示器上打开",
   "app.followCursorOff": "将复用上次窗口位置",
   "app.listEnabled": "已启用列表视图",
@@ -437,6 +453,11 @@ const zh: Record<I18nKey, string> = {
   "settings.globalHotkey": "全局快捷键",
   "settings.focusSearch": "聚焦搜索框",
   "settings.toggleSidebar": "显示或隐藏分组",
+  "settings.selectNext": "下一个项目（额外按键）",
+  "settings.selectPrevious": "上一个项目（额外按键）",
+  "settings.selectNone": "未设置（方向键与 Tab 仍可用）",
+  "settings.selectHint":
+    "方向键与 Tab 始终可以移动选中项，这里记录的是额外按键；在录制框里按 Delete 可清除。",
   "settings.launchAtLogin": "开机启动",
   "settings.hideAfterLaunch": "启动后隐藏",
   "settings.followPointer": "跟随指针",
@@ -448,6 +469,12 @@ const zh: Record<I18nKey, string> = {
   "settings.list": "列表",
   "settings.accent": "强调色",
   "settings.accentHint": "用于选中状态和主要操作的颜色。",
+  "settings.theme": "主题",
+  "settings.themeHint": "启动器的外观。Fluent 会使用 Windows 11 的窗口材质。",
+  "settings.themeInstrument": "精密仪器",
+  "settings.themeSwiss": "瑞士极简",
+  "settings.themeFluent": "Fluent",
+  "settings.themeLight": "浅色",
   "settings.accentAmber": "琥珀",
   "settings.accentBlue": "蓝色",
   "settings.accentGreen": "绿色",
@@ -593,6 +620,7 @@ const zh: Record<I18nKey, string> = {
 
   "shortcut.press": "请按下组合键",
   "shortcut.needsCtrlAlt": "需要 Ctrl 或 Alt",
+  "shortcut.needsSelectKey": "需要 Ctrl 或 Alt，或不能打字的键（方向键、Page Up/Down、F 键）",
 
   "group.newInside": "在此分组内新建分组",
   "group.rename": "重命名",

@@ -12,6 +12,9 @@ import {
   setFollowCursorMonitor,
   setHotkey,
   setLaunchOnStartup,
+  setSelectNextKey,
+  setSelectPreviousKey,
+  setTheme,
   setToggleSidebarKey,
   setUiScale,
 } from "../lib/commands";
@@ -71,6 +74,10 @@ export function useSettingsCommands(options: SettingsCommandsOptions) {
       change(() => setFocusSearchKey(value), t("app.shortcutError")),
     onSetToggleSidebarKey: (value: string) =>
       change(() => setToggleSidebarKey(value), t("app.shortcutError")),
+    onSetSelectNextKey: (value: string) =>
+      change(() => setSelectNextKey(value), t("app.shortcutError")),
+    onSetSelectPreviousKey: (value: string) =>
+      change(() => setSelectPreviousKey(value), t("app.shortcutError")),
     onToggleStartup: (value: boolean) =>
       change(
         () => setLaunchOnStartup(value),
@@ -99,6 +106,8 @@ export function useSettingsCommands(options: SettingsCommandsOptions) {
       change(() => setAccent(value), t("app.settingError")),
     onSetDensity: (value: Settings["density"]) =>
       change(() => setDensity(value), t("app.settingError")),
+    onSetTheme: (value: Settings["theme"]) =>
+      change(() => setTheme(value), t("app.themeError")),
     onSetUiScale: (value: number) =>
       change(
         () => setUiScale(value),

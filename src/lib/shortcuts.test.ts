@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   describeShortcut,
+  isUsableSelectKey,
   isUsableShortcut,
+  matchesBinding,
   matchesShortcut,
+  parseBinding,
   parseShortcut,
 } from "./shortcuts";
 
@@ -94,6 +97,70 @@ describe("describeShortcut", () => {
       const value = describeShortcut(pressed);
       expect(isUsableShortcut(value)).toBe(true);
       expect(matchesShortcut(pressed, value)).toBe(true);
+    }
+  });
+});
+
+describe("parseBinding", () => {
+  it("reads a bare key, which parseShortcut refuses", () => {
+    expect(parseShortcut("ArrowDown")).toBeNull();
+    expect(parseBinding("ArrowDown")).toEqual({
+      ctrl: false,
+      alt: false,
+      shift: false,
+      key: "arrowdown",
+    });
+  });
+
+  it("still refuses a key that is a modifier, or modifiers that are not", () => {
+    expect(parseBinding("Ctrl")).toBeNull();
+    expect(parseBinding("Banana+J")).toBeNull();
+    expect(parseBinding("")).toBeNull();
+  });
+});
+
+describe("matchesBinding", () => {
+  const bare = (overrides: Partial<KeyboardEvent>) =>
+    ({ ctrlKey: false, altKey: false, shiftKey: false, key: "", code: "", ...overrides }) as KeyboardEvent;
+
+  it("matches a bare key and demands every modifier of a combination", () => {
+    expect(matchesBinding(bare({ key: "PageDown" }), "PageDown")).toBe(true);
+    expect(matchesBinding(bare({ key: "ArrowDown" }), "ArrowDown")).toBe(true);
+    expect(matchesBinding(bare({ key: "j", ctrlKey: true }), "Ctrl+J")).toBe(true);
+    expect(matchesBinding(bare({ key: "j" }), "Ctrl+J")).toBe(false);
+    expect(matchesBinding(bare({ key: "j", ctrlKey: true, shiftKey: true }), "Ctrl+J")).toBe(false);
+  });
+});
+
+describe("isUsableSelectKey", () => {
+  it("takes a bare key that cannot be typed", () => {
+    for (const value of ["ArrowDown", "ArrowUp", "PageUp", "PageDown", "F5", "F12", "Insert"]) {
+      expect(isUsableSelectKey(value)).toBe(true);
+    }
+  });
+
+  it("still wants Ctrl or Alt for anything that can be typed", () => {
+    expect(isUsableSelectKey("j")).toBe(false);
+    expect(isUsableSelectKey("Shift+J")).toBe(false);
+    expect(isUsableSelectKey("Space")).toBe(false);
+    expect(isUsableSelectKey("Ctrl+J")).toBe(true);
+    expect(isUsableSelectKey("Alt+K")).toBe(true);
+  });
+
+  it("refuses the keys the launcher already answers to", () => {
+    for (const value of [
+      "Enter",
+      "Ctrl+Enter",
+      "Escape",
+      "ArrowLeft",
+      "ArrowRight",
+      "ContextMenu",
+      "Backspace",
+      "Delete",
+      "Home",
+      "End",
+    ]) {
+      expect(isUsableSelectKey(value)).toBe(false);
     }
   });
 });

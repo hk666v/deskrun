@@ -44,6 +44,10 @@ export interface NavigationFacts {
   hasConfirmation: boolean;
   matchesToggleSidebar: boolean;
   matchesFocusSearch: boolean;
+  /// The user's own extra keys for walking the selection. They are additions:
+  /// the arrows and Tab always walk, whatever these say.
+  matchesSelectNext: boolean;
+  matchesSelectPrevious: boolean;
 }
 
 /// What the window should do with a key. The caller turns each action into the
@@ -190,11 +194,23 @@ export function decideKeyAction(key: KeyFacts, nav: NavigationFacts): KeyAction 
     ) {
       return { type: "ignore" };
     }
+
     return {
       type: "step-vertical",
       delta: key.key === "ArrowDown" ? 1 : -1,
       focusSearch: false,
     };
+  }
+
+  // The user's own extra keys for walking the selection, on top of the arrows
+  // and Tab. They behave like Tab — the caret comes back to the search box —
+  // because a key chosen for "next item" is one the user expects to keep typing
+  // after.
+  if (nav.matchesSelectNext) {
+    return { type: "step-vertical", delta: 1, focusSearch: true };
+  }
+  if (nav.matchesSelectPrevious) {
+    return { type: "step-vertical", delta: -1, focusSearch: true };
   }
 
   // Tab is the same walk as down, and Shift+Tab as up, with the caret brought

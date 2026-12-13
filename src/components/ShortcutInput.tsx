@@ -6,6 +6,17 @@ interface ShortcutInputProps {
   value: string;
   label: string;
   onCommit: (value: string) => void;
+  /// Which recorded combinations are acceptable. The window's own shortcuts
+  /// need Ctrl or Alt; the selection keys also take a bare key that cannot be
+  /// typed into the search field.
+  accept?: (value: string) => boolean;
+  /// What to say when a combination is refused.
+  refusal?: string;
+  /// Shown while the field is at rest and holds nothing, for the fields whose
+  /// empty value is a real answer rather than a missing one.
+  restingPlaceholder?: string;
+  /// Whether Backspace or Delete clears the field instead of being recorded.
+  clearable?: boolean;
 }
 
 /// Keys pressed on the way to a combination rather than as one: the modifiers
@@ -45,7 +56,9 @@ export function ShortcutInput(props: ShortcutInputProps) {
         // closing the settings drawer behind it.
         data-shortcut-recording={listening() ? "" : undefined}
         value={listening() ? "" : props.value}
-        placeholder={listening() ? t("shortcut.press") : ""}
+        placeholder={
+          listening() ? t("shortcut.press") : (props.restingPlaceholder ?? "")
+        }
         aria-label={props.label}
         // Clicking as well as focusing, because the field keeps the focus after
         // a combination is recorded and a second click fires no focus event.
@@ -74,8 +87,19 @@ export function ShortcutInput(props: ShortcutInputProps) {
             return;
           }
 
+          // Clearing is its own gesture: an extra binding is optional, and a
+          // field that can only ever be overwritten has no way back to none.
+          if (
+            props.clearable &&
+            (event.key === "Backspace" || event.key === "Delete")
+          ) {
+            stop();
+            props.onCommit("");
+            return;
+          }
+
           const value = describeShortcut(event);
-          if (!isUsableShortcut(value)) {
+          if (!(props.accept ?? isUsableShortcut)(value)) {
             // Stay listening: the user is most likely half way through holding
             // the modifiers down, and the next press is the one they meant.
             setRefused(true);
@@ -89,7 +113,9 @@ export function ShortcutInput(props: ShortcutInputProps) {
         class={`field-input cursor-default ${listening() ? "recording-glow" : ""}`}
       />
       <Show when={refused()}>
-        <span class="text-meta text-danger">{t("shortcut.needsCtrlAlt")}</span>
+        <span class="text-meta text-danger">
+          {props.refusal ?? t("shortcut.needsCtrlAlt")}
+        </span>
       </Show>
     </>
   );

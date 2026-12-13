@@ -13,11 +13,11 @@ use uuid::Uuid;
 use crate::{
     icons,
     models::{
-        kind_for_extension, normalized_accent, normalized_density, normalized_shortcut,
-        normalized_ui_scale, BootstrapData, ConfigDirectoryInfo, CreateItemPayload,
-        DiscoveryCandidateImport, Group, IconSource, LaunchItem, LaunchItemKind, LaunchStep,
-        PersistedItems, Settings, StepKind, UpdateItemPayload, WindowSizeLimits,
-        DEFAULT_FOCUS_SEARCH_KEY, DEFAULT_TOGGLE_SIDEBAR_KEY,
+        kind_for_extension, normalized_accent, normalized_density, normalized_select_key,
+        normalized_shortcut, normalized_theme, normalized_ui_scale, BootstrapData,
+        ConfigDirectoryInfo, CreateItemPayload, DiscoveryCandidateImport, Group, IconSource,
+        LaunchItem, LaunchItemKind, LaunchStep, PersistedItems, Settings, StepKind,
+        UpdateItemPayload, WindowSizeLimits, DEFAULT_FOCUS_SEARCH_KEY, DEFAULT_TOGGLE_SIDEBAR_KEY,
     },
 };
 
@@ -405,6 +405,59 @@ impl StorageState {
         self.persist_settings()
     }
 
+    /// An extra key for walking the selection down, on top of the arrows and
+    /// Tab. An empty value clears it, and anything already taken is refused so
+    /// an extra binding cannot quietly take away the global hotkey or the
+    /// window's own shortcuts.
+    pub fn set_select_next_key(&mut self, key: String) -> Result<()> {
+        let next = normalized_select_key(&key);
+        if !next.is_empty() {
+            let previous = self.settings.select_previous_key.clone();
+            self.ensure_key_is_free(&next, &previous)?;
+        }
+
+        self.settings.select_next_key = next;
+        self.settings_dirty = true;
+        self.persist_settings()
+    }
+
+    pub fn set_select_previous_key(&mut self, key: String) -> Result<()> {
+        let previous = normalized_select_key(&key);
+        if !previous.is_empty() {
+            let next = self.settings.select_next_key.clone();
+            self.ensure_key_is_free(&previous, &next)?;
+        }
+
+        self.settings.select_previous_key = previous;
+        self.settings_dirty = true;
+        self.persist_settings()
+    }
+
+    /// Whether a selection key is still free. `other_select_key` is the
+    /// direction this setter is not changing, which is the only other key a
+    /// rebind must not collide with.
+    fn ensure_key_is_free(&self, key: &str, other_select_key: &str) -> Result<()> {
+        let candidate = canonical_binding(key);
+        for (label, existing) in [
+            ("the global hotkey", self.settings.hotkey.as_str()),
+            (
+                "the search box shortcut",
+                self.settings.focus_search_key.as_str(),
+            ),
+            (
+                "the groups shortcut",
+                self.settings.toggle_sidebar_key.as_str(),
+            ),
+            ("the other selection key", other_select_key),
+        ] {
+            if canonical_binding(existing) == candidate {
+                return Err(anyhow!("{key} is already used by {label}"));
+            }
+        }
+
+        Ok(())
+    }
+
     pub fn set_display_mode(&mut self, display_mode: String) -> Result<()> {
         let normalized = display_mode.trim().to_ascii_lowercase();
         if normalized != "grid" && normalized != "list" {
@@ -424,6 +477,15 @@ impl StorageState {
 
     pub fn set_density(&mut self, density: String) -> Result<()> {
         self.settings.density = normalized_density(&density);
+        self.settings_dirty = true;
+        self.persist_settings()
+    }
+
+    /// The look of the launcher. An unknown name falls back to the default
+    /// rather than being refused: a theme is a preference, and losing the whole
+    /// setting over a typo would be worse than landing on the default.
+    pub fn set_theme(&mut self, theme: String) -> Result<()> {
+        self.settings.theme = normalized_theme(&theme);
         self.settings_dirty = true;
         self.persist_settings()
     }
@@ -1090,6 +1152,12 @@ impl StorageState {
             changed = true;
         }
 
+        let theme = normalized_theme(&self.settings.theme);
+        if self.settings.theme != theme {
+            self.settings.theme = theme;
+            changed = true;
+        }
+
         // A scale that would make the window unusable is not worth honouring:
         // the interface has no way back to a sane size from inside itself.
         let scale = normalized_ui_scale(self.settings.ui_scale);
@@ -1112,6 +1180,17 @@ impl StorageState {
         );
         if self.settings.toggle_sidebar_key != toggle_key {
             self.settings.toggle_sidebar_key = toggle_key;
+            changed = true;
+        }
+
+        let select_next = normalized_select_key(&self.settings.select_next_key);
+        if self.settings.select_next_key != select_next {
+            self.settings.select_next_key = select_next;
+            changed = true;
+        }
+        let select_previous = normalized_select_key(&self.settings.select_previous_key);
+        if self.settings.select_previous_key != select_previous {
+            self.settings.select_previous_key = select_previous;
             changed = true;
         }
 
@@ -1418,6 +1497,24 @@ fn normalize_text(value: String) -> Option<String> {
     } else {
         Some(trimmed)
     }
+}
+
+/// A binding written so that two spellings of the same combination compare
+/// equal: modifiers in one fixed order, everything lower-cased.
+fn canonical_binding(value: &str) -> String {
+    let mut parts: Vec<String> = value
+        .split('+')
+        .map(|part| part.trim().to_ascii_lowercase())
+        .filter(|part| !part.is_empty())
+        .collect();
+    if parts.is_empty() {
+        return String::new();
+    }
+
+    let key = parts.pop().unwrap_or_default();
+    parts.sort();
+    parts.push(key);
+    parts.join("+")
 }
 
 /// The key an item's target is deduplicated under.
@@ -1862,6 +1959,68 @@ mod tests {
         assert_eq!(created[0].name, "Alpha");
         assert_eq!(storage.items_data.items.len(), 2);
         assert!(storage.items_path.exists());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_extra_selection_key_is_refused_when_something_else_already_answers_to_it() {
+        let dir = scratch_dir("select-key");
+        let mut storage = storage_in(&dir);
+        // Nothing extra to begin with: the arrows and Tab already walk.
+        assert_eq!(storage.settings().select_next_key, "");
+
+        storage.set_select_next_key("PageDown".to_string()).unwrap();
+        assert_eq!(storage.settings().select_next_key, "PageDown");
+
+        // The other direction, the window's own shortcuts and the global hotkey
+        // are all spoken for.
+        assert!(storage
+            .set_select_previous_key("PageDown".to_string())
+            .is_err());
+        assert!(storage.set_select_next_key("Ctrl+S".to_string()).is_err());
+        assert!(storage.set_select_next_key("Ctrl+O".to_string()).is_err());
+        assert!(storage
+            .set_select_next_key("Alt+Space".to_string())
+            .is_err());
+        // A refused key leaves the stored one alone.
+        assert_eq!(storage.settings().select_next_key, "PageDown");
+
+        // A key that cannot be typed needs no modifier; one that can still does.
+        storage
+            .set_select_previous_key("Ctrl+K".to_string())
+            .unwrap();
+        assert_eq!(storage.settings().select_previous_key, "Ctrl+K");
+        // An unusable value is not a key either, so it clears rather than
+        // storing something that could never match.
+        storage.set_select_next_key("j".to_string()).unwrap();
+        assert_eq!(storage.settings().select_next_key, "");
+
+        // Clearing one direction leaves the other alone.
+        storage.set_select_next_key("F5".to_string()).unwrap();
+        storage.set_select_previous_key(String::new()).unwrap();
+        assert_eq!(storage.settings().select_next_key, "F5");
+        assert_eq!(storage.settings().select_previous_key, "");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_theme_the_launcher_does_not_know_falls_back_to_the_default() {
+        let dir = scratch_dir("theme");
+        let mut storage = storage_in(&dir);
+
+        storage.set_theme("swiss".to_string()).unwrap();
+        assert_eq!(storage.settings().theme, "swiss");
+
+        storage.set_theme("neon".to_string()).unwrap();
+        assert_eq!(storage.settings().theme, "instrument");
+
+        // A config written before themes existed loads with the default, and
+        // normalize reports that it changed something.
+        storage.settings.theme = String::new();
+        assert!(storage.normalize());
+        assert_eq!(storage.settings().theme, "instrument");
 
         let _ = fs::remove_dir_all(&dir);
     }

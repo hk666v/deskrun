@@ -7,7 +7,7 @@ import {
   type FocusKind,
   type OverlayKind,
 } from "../lib/keyboard-navigation";
-import { matchesShortcut } from "../lib/shortcuts";
+import { matchesBinding, matchesShortcut } from "../lib/shortcuts";
 import { DISCOVERY_VIEW_ID, stepView } from "../lib/views";
 import type { LaunchItem, Settings } from "../types";
 
@@ -194,6 +194,11 @@ export function useKeyboardNavigation(options: KeyboardNavigationOptions) {
         matchesFocusSearch: matchesShortcut(
           event,
           options.settings().focusSearchKey,
+        ),
+        matchesSelectNext: matchesBinding(event, options.settings().selectNextKey),
+        matchesSelectPrevious: matchesBinding(
+          event,
+          options.settings().selectPreviousKey,
         ),
       },
     );

@@ -289,7 +289,7 @@ export function ItemCard(props: ItemCardProps) {
 
             <div class="flex min-h-11 min-w-0 flex-col items-start justify-center gap-2">
               <div class="min-w-0 self-stretch">
-                <div class="overflow-hidden text-body font-medium text-fg transition-colors group-hover:text-white [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:2] break-words">
+                <div class="overflow-hidden text-body font-medium text-fg transition-colors group-hover:text-fg-strong [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:2] break-words">
                   <Highlighted text={props.item.name} query={props.query} />
                 </div>
               </div>
@@ -353,7 +353,7 @@ export function ItemCard(props: ItemCardProps) {
           >
             <div class="flex min-w-0 items-center gap-2">
               <div
-                class={`truncate text-body font-medium transition-colors group-hover:text-white ${toned(
+                class={`truncate text-body font-medium transition-colors group-hover:text-fg-strong ${toned(
                   "text-fg",
                   "text-fg-muted",
                 )}`}

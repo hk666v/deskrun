@@ -97,7 +97,7 @@ export function LauncherShell(props: LauncherShellProps) {
         } ${summonClass()}`}
       >
         <div class="pointer-events-none absolute inset-0 ambient-glow" />
-        <div class="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-white/12 to-transparent" />
+        <div class="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-line-strong to-transparent" />
 
         {/* A drag strip across the top padding only. It used to be 32px tall and
             started at the content edge, which meant it sat over the first row —

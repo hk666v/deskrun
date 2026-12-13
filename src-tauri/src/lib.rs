@@ -6,6 +6,7 @@ mod icons;
 mod launcher;
 mod models;
 mod storage;
+mod theme;
 mod tray;
 
 use anyhow::Result;
@@ -46,7 +47,7 @@ fn run_app() -> Result<()> {
         .setup(|app| {
             let state = app_state::AppState::new(app.handle())?;
 
-            let (hotkey, window_width, window_height) = {
+            let (hotkey, window_width, window_height, theme) = {
                 let mut storage = state.lock().map_err(anyhow::Error::msg)?;
                 if let Ok(enabled) = app.autolaunch().is_enabled() {
                     let _ = storage.set_launch_on_startup(enabled);
@@ -56,6 +57,7 @@ fn run_app() -> Result<()> {
                     settings.hotkey.clone(),
                     settings.window_width,
                     settings.window_height,
+                    settings.theme.clone(),
                 )
             };
 
@@ -66,6 +68,10 @@ fn run_app() -> Result<()> {
             }
 
             hotkey::apply_window_size(app.handle(), window_width, window_height)?;
+
+            // The Fluent theme's backdrop has to be in place before the window
+            // is first shown, or its first frame is the opaque fallback.
+            theme::apply_backdrop(app.handle(), &theme);
 
             app.manage(state);
             tray::setup(app)?;
@@ -115,8 +121,12 @@ fn run_app() -> Result<()> {
             commands::set_sidebar_collapsed,
             commands::set_focus_search_key,
             commands::set_toggle_sidebar_key,
+            commands::set_select_next_key,
+            commands::set_select_previous_key,
             commands::set_display_mode,
             commands::set_accent,
+            commands::set_theme,
+            commands::window_backdrop_active,
             commands::set_density,
             commands::sync_window_size,
             commands::set_config_directory,

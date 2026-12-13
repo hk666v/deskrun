@@ -12,6 +12,7 @@ use crate::{
         DiscoveryCandidateImport, DiscoveryScanOptions, Group, LaunchItem, Settings,
         UpdateItemPayload,
     },
+    theme,
 };
 
 /// Reading the library clones every item and every group, which is not work for
@@ -455,6 +456,22 @@ pub async fn set_toggle_sidebar_key(
 }
 
 #[tauri::command]
+pub async fn set_select_next_key(
+    state: State<'_, SharedState>,
+    value: String,
+) -> Result<Settings, String> {
+    update_settings(state, move |storage| storage.set_select_next_key(value)).await
+}
+
+#[tauri::command]
+pub async fn set_select_previous_key(
+    state: State<'_, SharedState>,
+    value: String,
+) -> Result<Settings, String> {
+    update_settings(state, move |storage| storage.set_select_previous_key(value)).await
+}
+
+#[tauri::command]
 pub async fn set_display_mode(
     state: State<'_, SharedState>,
     display_mode: String,
@@ -465,6 +482,41 @@ pub async fn set_display_mode(
 #[tauri::command]
 pub async fn set_accent(state: State<'_, SharedState>, accent: String) -> Result<Settings, String> {
     update_settings(state, move |storage| storage.set_accent(accent)).await
+}
+
+#[tauri::command]
+pub async fn set_theme(
+    app: AppHandle,
+    state: State<'_, SharedState>,
+    theme: String,
+) -> Result<Settings, String> {
+    let shared = state.inner().clone();
+    let settings = blocking(move || {
+        let mut storage = shared.lock()?;
+        storage
+            .set_theme(theme)
+            .map_err(|error| format!("{error:#}"))?;
+        Ok::<Settings, String>(storage.settings().clone())
+    })
+    .await?;
+
+    // The backdrop is the OS's half of the Fluent theme, and it is a window
+    // call rather than a storage write, so it happens outside the lock.
+    theme::apply_backdrop(&app, &settings.theme);
+    Ok(settings)
+}
+
+/// Whether the OS is painting a backdrop behind the window right now. The
+/// interface asks this to choose between translucent surfaces and the opaque
+/// fallback, because applying an effect reports no failure of its own.
+#[tauri::command]
+pub async fn window_backdrop_active(state: State<'_, SharedState>) -> Result<bool, String> {
+    let shared = state.inner().clone();
+    blocking(move || {
+        let storage = shared.lock()?;
+        Ok(theme::backdrop_active(&storage.settings().theme))
+    })
+    .await
 }
 
 #[tauri::command]

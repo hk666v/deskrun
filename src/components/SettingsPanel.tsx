@@ -1,6 +1,7 @@
 import { For, Show, type JSX } from "solid-js";
 import type { ConfigDirectoryInfo, Settings } from "../types";
 import { t, type I18nKey } from "../lib/i18n";
+import { isUsableSelectKey } from "../lib/shortcuts";
 import { ShortcutInput } from "./ShortcutInput";
 import { Switch } from "./Switch";
 
@@ -12,12 +13,15 @@ interface SettingsPanelProps {
   onSetHotkey: (value: string) => void;
   onSetFocusSearchKey: (value: string) => void;
   onSetToggleSidebarKey: (value: string) => void;
+  onSetSelectNextKey: (value: string) => void;
+  onSetSelectPreviousKey: (value: string) => void;
   onToggleStartup: (value: boolean) => void;
   onToggleCloseOnLaunch: (value: boolean) => void;
   onToggleFollowCursor: (value: boolean) => void;
   onSetDisplayMode: (value: "grid" | "list") => void;
   onSetAccent: (value: Settings["accent"]) => void;
   onSetDensity: (value: Settings["density"]) => void;
+  onSetTheme: (value: Settings["theme"]) => void;
   onSetUiScale: (value: number) => void;
   onChooseConfigDirectory: () => void;
   onOpenConfigDirectory: () => void;
@@ -31,11 +35,22 @@ const ROW = "border-b border-line py-2.5 last:border-b-0";
 const UI_SCALE_STEPS = [0.9, 1, 1.15, 1.3];
 /// Each swatch paints its own palette rather than the live `--color-signal`, or
 /// choosing one would recolour the other three and leave nothing to compare.
-const ACCENTS: Array<{ id: Settings["accent"]; color: string }> = [
-  { id: "amber", color: "#f2a93b" },
-  { id: "blue", color: "#5b9dff" },
-  { id: "green", color: "#4cc38a" },
-  { id: "rose", color: "#f472a6" },
+/// The colour each swatch paints comes from `--swatch-*`, so the picker shows
+/// the palette the current theme would actually use.
+const ACCENTS: Array<{ id: Settings["accent"] }> = [
+  { id: "amber" },
+  { id: "blue" },
+  { id: "green" },
+  { id: "rose" },
+];
+
+/// The three looks the launcher ships. They are token sets in `index.css`,
+/// so a theme is a preference rather than a layout.
+const THEMES: Array<{ id: Settings["theme"]; label: I18nKey }> = [
+  { id: "instrument", label: "settings.themeInstrument" },
+  { id: "swiss", label: "settings.themeSwiss" },
+  { id: "fluent", label: "settings.themeFluent" },
+  { id: "light", label: "settings.themeLight" },
 ];
 
 const ACCENT_LABEL_KEYS: Record<Settings["accent"], I18nKey> = {
@@ -65,7 +80,7 @@ export function SettingsPanel(props: SettingsPanelProps) {
           role="dialog"
           aria-modal="true"
           aria-label={t("settings.title")}
-          class="overlay-glass flex h-full min-h-0 w-[340px] animate-slide-in flex-col overflow-hidden border-l border-white/[0.06]"
+          class="overlay-glass flex h-full min-h-0 w-[340px] animate-slide-in flex-col overflow-hidden border-l border-line"
         >
           <div class="flex items-center justify-between gap-3 border-b border-line px-4 py-3">
             <h2 class="text-title font-semibold text-fg">{t("settings.title")}</h2>
@@ -117,6 +132,38 @@ export function SettingsPanel(props: SettingsPanelProps) {
                 />
               </div>
 
+              {/* Extra keys for walking the selection: the arrows and Tab always
+                  work, and these are additions on top of them. They take a bare
+                  key as well, because an arrow or a page key cannot be typed
+                  into the search field and so needs no modifier to be safe. */}
+              <div class={`flex flex-col gap-1 ${ROW}`}>
+                <span class="text-meta text-fg-subtle">{t("settings.selectNext")}</span>
+                <ShortcutInput
+                  label={t("settings.selectNext")}
+                  value={props.settings.selectNextKey}
+                  accept={isUsableSelectKey}
+                  refusal={t("shortcut.needsSelectKey")}
+                  restingPlaceholder={t("settings.selectNone")}
+                  clearable
+                  onCommit={props.onSetSelectNextKey}
+                />
+              </div>
+
+              <div class={`flex flex-col gap-1 ${ROW}`}>
+                <span class="text-meta text-fg-subtle">{t("settings.selectPrevious")}</span>
+                <ShortcutInput
+                  label={t("settings.selectPrevious")}
+                  value={props.settings.selectPreviousKey}
+                  accept={isUsableSelectKey}
+                  refusal={t("shortcut.needsSelectKey")}
+                  restingPlaceholder={t("settings.selectNone")}
+                  clearable
+                  onCommit={props.onSetSelectPreviousKey}
+                />
+              </div>
+
+              <p class={`text-meta text-fg-subtle ${ROW}`}>{t("settings.selectHint")}</p>
+
               <ToggleRow
                 label={t("settings.launchAtLogin")}
                 checked={props.settings.launchOnStartup}
@@ -167,6 +214,28 @@ export function SettingsPanel(props: SettingsPanelProps) {
                 </div>
               </div>
 
+              {/* Stacked like the interface size: four segments are wider than
+                  the label column, and squeezing the hint into what is left
+                  turned it into a column of single words. */}
+              <div class={`flex flex-col gap-2 ${ROW}`}>
+                <div class="min-w-0">
+                  <p class="text-label text-fg-muted">{t("settings.theme")}</p>
+                  <p class="mt-0.5 text-meta text-fg-subtle">{t("settings.themeHint")}</p>
+                </div>
+                <div class="flex shrink-0 items-center gap-0.5 self-start rounded-sharp border border-line p-0.5">
+                  <For each={THEMES}>
+                    {(theme) => (
+                      <SegmentButton
+                        active={props.settings.theme === theme.id}
+                        onClick={() => props.onSetTheme(theme.id)}
+                      >
+                        {t(theme.label)}
+                      </SegmentButton>
+                    )}
+                  </For>
+                </div>
+              </div>
+
               <div class={`flex items-center justify-between gap-3 ${ROW}`}>
                 <div class="min-w-0">
                   <p class="text-label text-fg-muted">{t("settings.accent")}</p>
@@ -186,7 +255,7 @@ export function SettingsPanel(props: SettingsPanelProps) {
                             ? "border-fg"
                             : "border-transparent"
                         }`}
-                        style={{ "background-color": accent.color }}
+                        style={{ "background-color": `var(--swatch-${accent.id})` }}
                       />
                     )}
                   </For>
