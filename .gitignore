@@ -26,6 +26,7 @@ desktop.ini
 # Agent scratch space
 .trae/
 .trae-html-share-packages/
+.box-agent/
 
 # Claude Code
 # settings.local.json holds per-machine permission grants. Project-level
