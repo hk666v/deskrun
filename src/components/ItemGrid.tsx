@@ -339,7 +339,7 @@ export function ItemGrid(props: ItemGridProps) {
                       by hand, and a light on every heading would be decoration.
                       The rule fades out rather than stopping, which keeps the
                       heading from looking like a table header. */}
-                  <div class="flex items-center gap-2.5 px-1">
+                  <div class="flex items-center gap-2 px-1">
                     <div
                       class={`h-1.5 w-1.5 shrink-0 rounded-full ${
                         section.id === "pinned"
@@ -347,10 +347,13 @@ export function ItemGrid(props: ItemGridProps) {
                           : "bg-line-strong"
                       }`}
                     />
-                    <div class="text-micro font-medium uppercase tracking-[0.1em] text-fg-subtle">
+                    <div class="text-meta font-semibold uppercase tracking-[0.12em] text-fg-muted">
                       {sectionTitle(section.id)}
                     </div>
-                    <div class="h-px flex-1 bg-gradient-to-r from-line to-transparent" />
+                    <span class="font-mono text-micro tabular-nums text-fg-faint">
+                      {section.items.length}
+                    </span>
+                    <div class="h-px flex-1 bg-gradient-to-r from-line-strong to-transparent" />
                   </div>
                   <div class="flex flex-col">
                     <For each={section.items}>

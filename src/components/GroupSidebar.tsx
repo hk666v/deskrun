@@ -312,6 +312,18 @@ export function GroupSidebar(props: GroupSidebarProps) {
         {dropLine(group.id, "before", "top")}
         {dropLine(group.id, "after", "bottom")}
 
+        {/* A hairline per ancestor level, drawn where that ancestor's chevron
+            sits: indentation alone left a nested group looking like an indented
+            word rather than something filed under the row above it. */}
+        <For each={Array.from({ length: row.depth }, (_, level) => level)}>
+          {(level) => (
+            <div
+              class="pointer-events-none absolute inset-y-1 w-px bg-line"
+              style={{ left: `${12 + level * 12}px` }}
+            />
+          )}
+        </For>
+
         <Show when={active()}>{selectionMarks()}</Show>
 
         {/* A spacer where the chevron would be, so names line up whether or not
@@ -449,7 +461,7 @@ export function GroupSidebar(props: GroupSidebarProps) {
     // Positioned rather than a bare wrapper: rows are flex containers, and a
     // plain div here would take a slot and a gap with it.
     <div class={`pointer-events-none absolute inset-0 ${props.live ? "" : "opacity-40"}`}>
-      <div class="pointer-events-none absolute inset-0 bg-gradient-to-r from-signal-soft to-transparent" />
+      <div class="pointer-events-none absolute inset-0 bg-gradient-to-r from-signal-wash to-transparent" />
       <div class="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-signal-line to-transparent opacity-70" />
       <div class="pointer-events-none absolute inset-y-1 left-0 w-[2px] rounded-full bg-gradient-to-b from-signal to-signal-hot shadow-[0_0_14px_var(--color-signal-glow)]" />
     </div>
@@ -495,14 +507,14 @@ export function GroupSidebar(props: GroupSidebarProps) {
       </div>
       <div class="mx-1 mb-1 h-px shrink-0 bg-gradient-to-r from-line to-transparent" />
 
-      <div class="px-2 pt-0.5 pb-1 text-meta font-medium tracking-[0.1em] text-fg-subtle uppercase">
+      <div class="px-2 pt-0.5 pb-1 text-meta font-semibold tracking-[0.12em] text-fg-muted uppercase">
         {t("group.sectionViews")}
       </div>
 
       <For each={SYSTEM_VIEWS}>{(view) => systemRow(view.id, view.label)}</For>
 
       <Show when={props.groups.length > 0}>
-        <div class="mt-2 px-2 pb-1 text-meta font-medium tracking-[0.1em] text-fg-subtle uppercase">
+        <div class="mt-2 px-2 pb-1 text-meta font-semibold tracking-[0.12em] text-fg-muted uppercase">
           {t("group.sectionGroups")}
         </div>
       </Show>

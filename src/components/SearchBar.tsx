@@ -178,11 +178,15 @@ export function SearchBar(props: SearchBarProps) {
   };
 
   return (
+    // A field, not a bare row: the query is typed into this box dozens of times
+    // a day, and a rule under an invisible input left the top of the window
+    // looking empty. Recessed surface, a hairline that lights up with the
+    // accent, and a soft ring while the caret is in it.
     <div
-      class={`flex h-11 items-center gap-3 border-b surface-transition ${
+      class={`flex h-11 items-center gap-3 rounded-panel border bg-inset/60 px-3 surface-transition focus-within:bg-inset focus-within:shadow-[0_0_0_3px_var(--color-signal-soft)] ${
         searching()
-          ? "border-signal-line shadow-[0_8px_20px_-12px_var(--color-signal-glow)]"
-          : "border-line focus-within:border-signal-line focus-within:shadow-[0_8px_20px_-12px_var(--color-signal-glow)]"
+          ? "border-signal-line shadow-[0_8px_20px_-14px_var(--color-signal-glow)]"
+          : "border-line-strong focus-within:border-signal-line"
       }`}
     >
       <svg

@@ -166,7 +166,7 @@ export function ItemCard(props: ItemCardProps) {
     <Show when={props.groupLabel}>
       {(label) => (
         <span
-          class={`max-w-[140px] shrink-0 truncate rounded-full bg-fill px-1.5 py-0.5 text-micro ${
+          class={`max-w-[140px] shrink-0 truncate rounded-full bg-fill px-1.5 py-0.5 text-meta ${
             props.subdued ? "text-fg-faint" : "text-fg-subtle"
           }`}
           title={label()}
@@ -194,7 +194,7 @@ export function ItemCard(props: ItemCardProps) {
               card is a box, so there it is the border and the lift that carry the
               selection. */}
           <Show when={props.layout === "list"}>
-            <div class="pointer-events-none absolute inset-0 bg-gradient-to-r from-signal-soft to-transparent" />
+            <div class="pointer-events-none absolute inset-0 bg-gradient-to-r from-signal-wash to-transparent" />
           </Show>
           <div class="pointer-events-none absolute inset-y-0 left-0 w-[2px] bg-gradient-to-b from-signal to-signal-hot shadow-[0_0_14px_var(--color-signal-glow)]" />
         </div>
@@ -289,7 +289,7 @@ export function ItemCard(props: ItemCardProps) {
 
             <div class="flex min-h-11 min-w-0 flex-col items-start justify-center gap-2">
               <div class="min-w-0 self-stretch">
-                <div class="overflow-hidden text-body font-medium text-fg transition-colors group-hover:text-white [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:2] break-all">
+                <div class="overflow-hidden text-body font-medium text-fg transition-colors group-hover:text-white [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:2] break-words">
                   <Highlighted text={props.item.name} query={props.query} />
                 </div>
               </div>
@@ -303,7 +303,7 @@ export function ItemCard(props: ItemCardProps) {
             </div>
 
             <Show when={notePreview()}>
-              <div class="block min-w-0 max-w-full truncate text-meta text-fg-faint transition-colors group-hover:text-fg-subtle">
+              <div class="block min-w-0 max-w-full truncate text-data text-fg-subtle transition-colors group-hover:text-fg-muted">
                 <Highlighted text={notePreview()} query={props.query} />
               </div>
             </Show>
@@ -377,7 +377,7 @@ export function ItemCard(props: ItemCardProps) {
             </div>
 
             <Show when={hasNote()}>
-              <div class="truncate text-meta text-fg-faint transition-colors group-hover:text-fg-subtle">
+              <div class="truncate text-data text-fg-subtle transition-colors group-hover:text-fg-muted">
                 <Highlighted text={notePreview()} query={props.query} />
               </div>
             </Show>
