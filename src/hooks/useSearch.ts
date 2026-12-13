@@ -1,6 +1,6 @@
 import { createMemo } from "solid-js";
 import type { Accessor } from "solid-js";
-import { groupPathLabel, subtreeIds, subtreeSums } from "../lib/group-tree";
+import { groupPathLabels, subtreeIds, subtreeSums } from "../lib/group-tree";
 import { hasBeenLaunched, sortItemsForView } from "../lib/item-order";
 import { buildQueryActions } from "../lib/query-actions";
 import {
@@ -39,12 +39,25 @@ interface SearchOptions {
 export function useSearch(options: SearchOptions) {
   /// Pinyin conversion is the expensive part of indexing, and most item changes
   /// — a launch, a pin — replace one object while the rest are untouched. The
-  /// cache keeps each entry keyed by the fields it was built from, so a new list
-  /// only pays for what actually changed.
-  const searchIndexCache = new Map<
-    string,
-    { source: string; entry: SearchIndexEntry }
-  >();
+  /// cache keeps each entry alongside the fields it was built from, so a new
+  /// list only pays for what actually changed.
+  ///
+  /// The fields are compared one by one rather than through a key string:
+  /// building that string for every item on every change to the library was an
+  /// allocation per item, and almost none of them had changed. The usage
+  /// fields are part of it because the preference bonus is worked out when
+  /// the entry is built, so a pin or a launch has to rebuild it.
+  interface CachedEntry {
+    name: string;
+    alias: string;
+    note: string;
+    isFavorite: boolean;
+    launchCount: number;
+    lastLaunchedAt: string | null;
+    entry: SearchIndexEntry;
+  }
+
+  const searchIndexCache = new Map<string, CachedEntry>();
 
   const searchIndex = createMemo(() => {
     const current = options.items();
@@ -56,14 +69,31 @@ export function useSearch(options: SearchOptions) {
     }
 
     return current.map((item) => {
-      const source = `${item.name}\u0000${item.alias ?? ""}\u0000${item.note ?? ""}`;
+      const alias = item.alias ?? "";
+      const note = item.note ?? "";
       const cached = searchIndexCache.get(item.id);
-      if (cached?.source === source) {
+      if (
+        cached &&
+        cached.name === item.name &&
+        cached.alias === alias &&
+        cached.note === note &&
+        cached.isFavorite === item.isFavorite &&
+        cached.launchCount === item.launchCount &&
+        cached.lastLaunchedAt === item.lastLaunchedAt
+      ) {
         return { item, search: cached.entry };
       }
 
       const entry = buildSearchIndexEntry(item);
-      searchIndexCache.set(item.id, { source, entry });
+      searchIndexCache.set(item.id, {
+        name: item.name,
+        alias,
+        note,
+        isFavorite: item.isFavorite,
+        launchCount: item.launchCount,
+        lastLaunchedAt: item.lastLaunchedAt,
+        entry,
+      });
       return { item, search: entry };
     });
   });
@@ -183,13 +213,7 @@ export function useSearch(options: SearchOptions) {
   /// The branch path of each group, for the chip an item row carries: an item
   /// has to say which group it is in, and in a nested column the group's own
   /// name does not say where it is.
-  const groupLabels = createMemo(() => {
-    const labels = new Map<string, string>();
-    for (const group of options.groups()) {
-      labels.set(group.id, groupPathLabel(options.groups(), group.id));
-    }
-    return labels;
-  });
+  const groupLabels = createMemo(() => groupPathLabels(options.groups()));
 
   const shouldSectionListItems = createMemo(
     () =>

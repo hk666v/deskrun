@@ -36,7 +36,7 @@ export interface KeyFacts {
   caret: CaretFacts | null;
 }
 
-export type OverlayKind = "context-menu" | "editor" | "settings";
+export type OverlayKind = "confirm" | "context-menu" | "editor" | "settings";
 
 export interface NavigationFacts {
   pane: "groups" | "results";
@@ -54,6 +54,8 @@ export type KeyAction =
   | { type: "close-context-menu" }
   | { type: "close-editor" }
   | { type: "close-settings" }
+  | { type: "close-confirm" }
+  | { type: "confirm-pending" }
   | { type: "open-settings" }
   | { type: "toggle-sidebar" }
   | { type: "focus-search" }
@@ -103,6 +105,11 @@ export function decideKeyAction(key: KeyFacts, nav: NavigationFacts): KeyAction 
   // Escape unwinds one layer at a time; the launcher only hides once there is
   // nothing left to close.
   if (key.key === "Escape" || key.code === "Escape") {
+    // The confirm bar is the most recent thing asked of the user, so it is the
+    // first thing Escape takes back.
+    if (nav.overlay === "confirm") {
+      return { type: "close-confirm" };
+    }
     if (nav.overlay === "context-menu") {
       return { type: "close-context-menu" };
     }
@@ -113,6 +120,18 @@ export function decideKeyAction(key: KeyFacts, nav: NavigationFacts): KeyAction 
       return { type: "close-settings" };
     }
     return { type: "hide" };
+  }
+
+  // The confirm bar owns the keyboard while it is up: Enter answers it, and
+  // nothing behind it — a launch, the arrow walk, the window's own keys — runs
+  // until it has been answered. Without this, Enter launched the highlighted
+  // item and Escape hid the whole window, both behind the user's back. A
+  // focused button still activates natively, so its own Enter is left alone.
+  if (nav.overlay === "confirm") {
+    if (key.key === "Enter" && key.focus !== "button") {
+      return { type: "confirm-pending" };
+    }
+    return { type: "ignore" };
   }
 
   // Enter in the search box means "launch the highlighted result", or the first

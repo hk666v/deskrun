@@ -208,6 +208,7 @@ export function fixtureBootstrap(
       usingCustomPath: false,
     },
     startupWarning: null,
+    untrustedItemIds: [],
   };
 }
 

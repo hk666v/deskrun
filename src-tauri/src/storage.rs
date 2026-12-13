@@ -13,10 +13,11 @@ use uuid::Uuid;
 use crate::{
     icons,
     models::{
-        normalized_accent, normalized_density, normalized_shortcut, normalized_ui_scale,
-        BootstrapData, ConfigDirectoryInfo, CreateItemPayload, DiscoveryCandidateImport, Group,
-        IconSource, LaunchItem, LaunchItemKind, LaunchStep, PersistedItems, Settings,
-        UpdateItemPayload, WindowSizeLimits, DEFAULT_FOCUS_SEARCH_KEY, DEFAULT_TOGGLE_SIDEBAR_KEY,
+        kind_for_extension, normalized_accent, normalized_density, normalized_shortcut,
+        normalized_ui_scale, BootstrapData, ConfigDirectoryInfo, CreateItemPayload,
+        DiscoveryCandidateImport, Group, IconSource, LaunchItem, LaunchItemKind, LaunchStep,
+        PersistedItems, Settings, StepKind, UpdateItemPayload, WindowSizeLimits,
+        DEFAULT_FOCUS_SEARCH_KEY, DEFAULT_TOGGLE_SIDEBAR_KEY,
     },
 };
 
@@ -33,6 +34,10 @@ pub struct StorageState {
     /// constantly, and a launcher is hidden dozens of times a day; this is what
     /// keeps a hide from rewriting the file when nothing changed.
     settings_dirty: bool,
+    /// Something a document could not be read, and where it was put instead.
+    /// A quarantined `items.json` means an empty library, which is not a thing
+    /// to discover silently.
+    load_warning: Option<String>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, Default)]
@@ -112,9 +117,10 @@ pub fn prepare_import(data_dir: &Path, source_dir: &str) -> Result<PreparedImpor
     let settings_path = source_dir.join("settings.json");
     let icons_dir = source_dir.join("icons");
 
-    let items_data = read_json::<PersistedItems>(&items_path)?
+    let mut notices = Vec::new();
+    let items_data = read_json::<PersistedItems>(&items_path, &mut notices)?
         .ok_or_else(|| anyhow!("items.json was not found in {}", source_dir.display()))?;
-    let settings = read_json::<Settings>(&settings_path)?
+    let settings = read_json::<Settings>(&settings_path, &mut notices)?
         .ok_or_else(|| anyhow!("settings.json was not found in {}", source_dir.display()))?;
 
     fs::create_dir_all(data_dir).context("failed to create data directory")?;
@@ -185,8 +191,9 @@ impl StorageState {
             .context("failed to resolve app data directory")?;
         fs::create_dir_all(&default_data_dir).context("failed to create app data directory")?;
         let config_location_path = default_data_dir.join("config-location.json");
-        let location_file =
-            read_json::<ConfigLocationFile>(&config_location_path)?.unwrap_or_default();
+        let mut notices = Vec::new();
+        let location_file = read_json::<ConfigLocationFile>(&config_location_path, &mut notices)?
+            .unwrap_or_default();
         let data_dir = location_file
             .custom_data_dir
             .as_deref()
@@ -200,8 +207,9 @@ impl StorageState {
         fs::create_dir_all(&data_dir).context("failed to create data directory")?;
         fs::create_dir_all(&icons_dir).context("failed to create icons directory")?;
 
-        let items_data = read_json::<PersistedItems>(&items_path)?.unwrap_or_default();
-        let settings = read_json::<Settings>(&settings_path)?.unwrap_or_default();
+        let items_data =
+            read_json::<PersistedItems>(&items_path, &mut notices)?.unwrap_or_default();
+        let settings = read_json::<Settings>(&settings_path, &mut notices)?.unwrap_or_default();
         let items_existed = items_path.exists();
         let settings_existed = settings_path.exists();
 
@@ -215,6 +223,7 @@ impl StorageState {
             items_data,
             settings,
             settings_dirty: false,
+            load_warning: (!notices.is_empty()).then(|| notices.join(" ")),
         };
         let normalized = storage.normalize();
 
@@ -233,7 +242,8 @@ impl StorageState {
             groups: self.sorted_groups(),
             settings: self.settings.clone(),
             config_directory: self.config_directory_info(),
-            startup_warning: None,
+            startup_warning: self.load_warning.clone(),
+            untrusted_item_ids: self.items_data.untrusted_item_ids.clone(),
         }
     }
 
@@ -322,10 +332,27 @@ impl StorageState {
         let _ = fs::remove_dir_all(&backup_dir);
 
         remap_icon_paths(&mut items_data.items, &self.icons_dir);
+        // A config is a file somebody else can hand over, so whatever in it
+        // runs a command or asks for elevation is not taken on trust: the UI
+        // confirms before the first launch of each of those.
+        items_data.untrusted_item_ids = untrusted_ids(&items_data.items);
         self.items_data = items_data;
         self.settings = settings;
         self.normalize();
         self.persist_all()
+    }
+
+    /// Marks an imported item as looked at, so only its first launch asks.
+    pub fn acknowledge_item(&mut self, item_id: &str) -> Result<()> {
+        let before = self.items_data.untrusted_item_ids.len();
+        self.items_data
+            .untrusted_item_ids
+            .retain(|id| id != item_id);
+        if self.items_data.untrusted_item_ids.len() == before {
+            return Ok(());
+        }
+
+        self.persist_items()
     }
 
     pub fn set_launch_on_startup(&mut self, enabled: bool) -> Result<()> {
@@ -505,6 +532,18 @@ impl StorageState {
     /// this and persist once at the end: importing eighty apps used to mean
     /// eighty full rewrites of `items.json` on the main thread.
     fn create_item_in_memory(&mut self, payload: CreateItemPayload) -> Result<LaunchItem> {
+        let mut item = self.draft_item(payload)?;
+        item.icon_path = icons::resolve_auto_icon(&item, &self.icons_dir)?;
+        self.items_data.items.push(item.clone());
+        Ok(item)
+    }
+
+    /// Everything about an item except its icon and its place in the library:
+    /// validation, the id, the timestamps and the default name. Splitting this
+    /// out is what lets a bulk import build its drafts under the lock and
+    /// extract the icons — a shell call, a DIB copy and a PNG encode per file —
+    /// with the lock released.
+    fn draft_item(&self, payload: CreateItemPayload) -> Result<LaunchItem> {
         let now = now_iso();
         let id = Uuid::new_v4().to_string();
         let kind = payload.kind.clone();
@@ -566,20 +605,20 @@ impl StorageState {
         };
 
         item.sort_order = self.next_item_sort_order(item.group_id.as_deref());
-        item.icon_path = icons::resolve_auto_icon(&item, &self.icons_dir)?;
-        self.items_data.items.push(item.clone());
         Ok(item)
     }
 
-    pub fn import_paths(&mut self, paths: Vec<String>) -> Result<Vec<LaunchItem>> {
-        let start_len = self.items_data.items.len();
-        let mut created = Vec::new();
+    /// The items dropped paths would add, as drafts: nothing is written, no
+    /// icon is resolved and the library is not touched. The caller resolves the
+    /// icons without the lock and then hands the drafts to [`Self::commit_import`].
+    pub fn plan_import_paths(&self, paths: &[String]) -> Result<Vec<LaunchItem>> {
         let mut existing_targets: std::collections::HashSet<String> = self
             .items_data
             .items
             .iter()
             .map(|item| item_target_key(&item.target))
             .collect();
+        let mut drafts = Vec::new();
 
         for raw in paths {
             let path = PathBuf::from(raw.trim());
@@ -594,7 +633,7 @@ impl StorageState {
                 continue;
             }
 
-            let payload = CreateItemPayload {
+            drafts.push(self.draft_item(CreateItemPayload {
                 kind,
                 target,
                 name: Some(default_name_for_path(&path)),
@@ -608,34 +647,24 @@ impl StorageState {
                 keep_open: None,
                 run_as_admin: None,
                 group_id: None,
-            };
-
-            match self.create_item_in_memory(payload) {
-                Ok(item) => created.push(item),
-                Err(error) => {
-                    // Roll back so memory and disk never disagree.
-                    self.items_data.items.truncate(start_len);
-                    return Err(error);
-                }
-            }
+            })?);
         }
 
-        self.persist_items()?;
-        Ok(created)
+        Ok(drafts)
     }
 
-    pub fn import_discovery_candidates(
-        &mut self,
+    /// The same, for the candidates a discovery scan offered.
+    pub fn plan_import_candidates(
+        &self,
         candidates: Vec<DiscoveryCandidateImport>,
     ) -> Result<Vec<LaunchItem>> {
-        let start_len = self.items_data.items.len();
-        let mut created = Vec::new();
         let mut existing_targets: std::collections::HashSet<String> = self
             .items_data
             .items
             .iter()
             .map(|item| item_target_key(&item.target))
             .collect();
+        let mut drafts = Vec::new();
 
         for candidate in candidates {
             if !matches!(candidate.kind, LaunchItemKind::Exe | LaunchItemKind::Link) {
@@ -643,11 +672,11 @@ impl StorageState {
             }
 
             let target_key = item_target_key(&candidate.target);
-            if existing_targets.contains(&target_key) {
+            if !existing_targets.insert(target_key) {
                 continue;
             }
 
-            let item = match self.create_item_in_memory(CreateItemPayload {
+            drafts.push(self.draft_item(CreateItemPayload {
                 kind: candidate.kind,
                 target: candidate.target,
                 name: Some(candidate.name),
@@ -661,19 +690,46 @@ impl StorageState {
                 keep_open: None,
                 run_as_admin: None,
                 group_id: None,
-            }) {
-                Ok(item) => item,
-                Err(error) => {
-                    self.items_data.items.truncate(start_len);
-                    return Err(error);
-                }
-            };
+            })?);
+        }
 
-            existing_targets.insert(target_key);
+        Ok(drafts)
+    }
+
+    /// Adds a batch of drafts to the library in one write. Anything that
+    /// arrived while the icons were being resolved is skipped rather than
+    /// duplicated, and a failed write leaves the library as it was.
+    pub fn commit_import(&mut self, drafts: Vec<LaunchItem>) -> Result<Vec<LaunchItem>> {
+        let mut existing_targets: std::collections::HashSet<String> = self
+            .items_data
+            .items
+            .iter()
+            .map(|item| item_target_key(&item.target))
+            .collect();
+        let start_len = self.items_data.items.len();
+        let mut created = Vec::new();
+
+        for mut item in drafts {
+            if !existing_targets.insert(item_target_key(&item.target)) {
+                continue;
+            }
+
+            item.sort_order = self.next_item_sort_order(item.group_id.as_deref());
+            self.items_data.items.push(item.clone());
             created.push(item);
         }
 
-        self.persist_items()?;
+        if created.is_empty() {
+            return Ok(created);
+        }
+
+        if let Err(error) = self.persist_items() {
+            // Memory and disk must never disagree: a half-written batch is worse
+            // than no batch, because the next save would quietly make it real.
+            self.items_data.items.truncate(start_len);
+            return Err(error);
+        }
+
         Ok(created)
     }
 
@@ -1002,6 +1058,21 @@ impl StorageState {
     fn normalize(&mut self) -> bool {
         let mut changed = false;
 
+        // An item whose timestamps were defaulted in — a config written before
+        // they were tracked, or a hand edit — sorts as older than everything
+        // else until they are filled in.
+        let now = now_iso();
+        for item in &mut self.items_data.items {
+            if item.created_at.trim().is_empty() {
+                item.created_at = now.clone();
+                changed = true;
+            }
+            if item.updated_at.trim().is_empty() {
+                item.updated_at = now.clone();
+                changed = true;
+            }
+        }
+
         if self.settings.display_mode != "grid" && self.settings.display_mode != "list" {
             self.settings.display_mode = "grid".to_string();
             changed = true;
@@ -1099,6 +1170,22 @@ impl StorageState {
             *sort_order += 1;
         }
 
+        // A flag for an item that no longer exists is noise the UI would carry
+        // around, so it goes when the item does.
+        let known_items: HashSet<String> = self
+            .items_data
+            .items
+            .iter()
+            .map(|item| item.id.clone())
+            .collect();
+        let flagged = self.items_data.untrusted_item_ids.len();
+        self.items_data
+            .untrusted_item_ids
+            .retain(|id| known_items.contains(id));
+        if self.items_data.untrusted_item_ids.len() != flagged {
+            changed = true;
+        }
+
         changed
     }
 
@@ -1162,8 +1249,10 @@ impl StorageState {
 
 /// Reads a JSON document. A file that exists but cannot be parsed is moved aside
 /// rather than propagated: one bad write must never leave the app unable to
-/// start, since a GUI-subsystem binary has nowhere to report the failure.
-fn read_json<T>(path: &Path) -> Result<Option<T>>
+/// start, since a GUI-subsystem binary has nowhere to report the failure. What
+/// was moved aside is pushed onto `notices`, because an unreadable `items.json`
+/// means an empty library and the user has to be told that happened.
+fn read_json<T>(path: &Path, notices: &mut Vec<String>) -> Result<Option<T>>
 where
     T: for<'de> serde::Deserialize<'de>,
 {
@@ -1178,11 +1267,13 @@ where
         Ok(data) => Ok(Some(data)),
         Err(error) => {
             let quarantined = quarantine_corrupt_file(path);
-            eprintln!(
-                "deskrun: {} is not valid JSON ({error}); moved to {}",
+            let notice = format!(
+                "{} is not valid JSON ({error}); it was moved to {}",
                 path.display(),
                 quarantined.display()
             );
+            eprintln!("deskrun: {notice}");
+            notices.push(notice);
             Ok(None)
         }
     }
@@ -1231,12 +1322,7 @@ fn detect_item_kind(path: &Path) -> Option<LaunchItemKind> {
         return Some(LaunchItemKind::Folder);
     }
 
-    let extension = path.extension()?.to_string_lossy().to_lowercase();
-    match extension.as_str() {
-        "exe" => Some(LaunchItemKind::Exe),
-        "lnk" => Some(LaunchItemKind::Link),
-        _ => None,
-    }
+    kind_for_extension(path)
 }
 
 fn default_name_for_path(path: &Path) -> String {
@@ -1334,8 +1420,40 @@ fn normalize_text(value: String) -> Option<String> {
     }
 }
 
+/// The key an item's target is deduplicated under.
+///
+/// Resolved through the filesystem when the target is there, so `C:\Apps\Foo.exe`,
+/// `C:\apps\.\foo.exe`, a path reached through a junction and one carrying the
+/// `\\?\` prefix are all the same item — and the Unicode lower case means a
+/// non-ASCII name is not treated as two names. A target that is not on disk
+/// keeps its lexical form, because a scan legitimately lists files that are
+/// already gone.
 pub fn item_target_key(target: &str) -> String {
-    target.trim().replace('/', "\\").to_ascii_lowercase()
+    let trimmed = target.trim();
+    let resolved = fs::canonicalize(trimmed).ok();
+    let raw = resolved
+        .as_deref()
+        .and_then(|path| path.to_str())
+        .unwrap_or(trimmed);
+    let without_prefix = raw.strip_prefix(r"\\?\").unwrap_or(raw);
+    without_prefix.replace('/', "\\").to_lowercase()
+}
+
+/// The imported items that must not run unheard: anything that hands a line to
+/// `cmd`, or that asks Windows for elevation.
+fn untrusted_ids(items: &[LaunchItem]) -> Vec<String> {
+    items
+        .iter()
+        .filter(|item| {
+            item.run_as_admin
+                || matches!(item.kind, LaunchItemKind::Command)
+                || item
+                    .steps
+                    .iter()
+                    .any(|step| matches!(step.kind, StepKind::Command))
+        })
+        .map(|item| item.id.clone())
+        .collect()
 }
 
 fn normalize_group_name(value: &str) -> Result<String> {
@@ -1519,7 +1637,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(
-            read_json::<Sample>(&path).unwrap(),
+            read_json::<Sample>(&path, &mut Vec::new()).unwrap(),
             Some(Sample {
                 value: "hello".into()
             })
@@ -1539,10 +1657,16 @@ mod tests {
         let path = dir.join("items.json");
         fs::write(&path, "{ this is not json").unwrap();
 
-        assert_eq!(read_json::<Sample>(&path).unwrap(), None);
+        let mut notices = Vec::new();
+        assert_eq!(read_json::<Sample>(&path, &mut notices).unwrap(), None);
         assert!(
             !path.exists(),
             "the unreadable file should have been moved aside"
+        );
+        assert_eq!(
+            notices.len(),
+            1,
+            "quarantining a file has to leave something to show the user"
         );
 
         let quarantined = fs::read_dir(&dir)
@@ -1558,7 +1682,12 @@ mod tests {
     #[test]
     fn a_missing_file_is_not_an_error() {
         let dir = scratch_dir("missing");
-        assert_eq!(read_json::<Sample>(&dir.join("nope.json")).unwrap(), None);
+        let mut notices = Vec::new();
+        assert_eq!(
+            read_json::<Sample>(&dir.join("nope.json"), &mut notices).unwrap(),
+            None
+        );
+        assert!(notices.is_empty());
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1568,6 +1697,237 @@ mod tests {
             item_target_key(" C:/Apps/Foo.EXE "),
             item_target_key("c:\\apps\\foo.exe")
         );
+    }
+
+    #[test]
+    fn item_target_key_resolves_a_path_that_is_there() {
+        let dir = scratch_dir("target-key");
+        let file = dir.join("Foo.exe");
+        fs::write(&file, b"not really an executable").unwrap();
+
+        // The same file reached through a dot segment, a different case and a
+        // doubled separator is one item, not three.
+        let literal = item_target_key(&file.to_string_lossy());
+        let roundabout = item_target_key(&dir.join(".").join("foo.EXE").to_string_lossy());
+        assert_eq!(literal, roundabout);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn item_target_key_folds_non_ascii_case() {
+        assert_eq!(
+            item_target_key("C:\\Apps\\ÄÖÜ.EXE"),
+            item_target_key("c:\\apps\\äöü.exe")
+        );
+    }
+
+    /// A config written before icons and ordering were tracked has none of those
+    /// fields. It used to fail the whole document, which `read_json` then
+    /// quarantined — an empty library with nothing said about it.
+    #[test]
+    fn an_item_without_the_newer_fields_still_loads() {
+        let parsed: PersistedItems = serde_json::from_str(
+            r#"{"items":[{"id":"1","name":"Editor","kind":"exe","target":"C:\\editor.exe"}],"groups":[]}"#,
+        )
+        .unwrap();
+
+        let item = &parsed.items[0];
+        assert_eq!(item.icon_source, IconSource::Auto);
+        assert_eq!(item.sort_order, 0);
+        assert!(parsed.untrusted_item_ids.is_empty());
+    }
+
+    fn storage_in(dir: &Path) -> StorageState {
+        fs::create_dir_all(dir.join("icons")).unwrap();
+        StorageState {
+            default_data_dir: dir.to_path_buf(),
+            data_dir: dir.to_path_buf(),
+            config_location_path: dir.join("config-location.json"),
+            icons_dir: dir.join("icons"),
+            items_path: dir.join("items.json"),
+            settings_path: dir.join("settings.json"),
+            items_data: PersistedItems::default(),
+            settings: Settings::default(),
+            settings_dirty: false,
+            load_warning: None,
+        }
+    }
+
+    fn item(id: &str, name: &str, sort_order: i32) -> LaunchItem {
+        LaunchItem {
+            id: id.to_string(),
+            name: name.to_string(),
+            kind: LaunchItemKind::Exe,
+            target: format!("C:\\apps\\{name}.exe"),
+            command: None,
+            note: None,
+            alias: None,
+            steps: Vec::new(),
+            fixed_args: None,
+            runtime_args: None,
+            working_dir: None,
+            keep_open: false,
+            run_as_admin: false,
+            is_favorite: false,
+            launch_count: 0,
+            last_launched_at: None,
+            group_id: None,
+            icon_source: IconSource::Auto,
+            icon_path: None,
+            sort_order,
+            created_at: "2026-01-01T00:00:00Z".to_string(),
+            updated_at: "2026-01-01T00:00:00Z".to_string(),
+        }
+    }
+
+    #[test]
+    fn reorder_numbers_the_ids_it_is_given_and_leaves_the_rest_alone() {
+        let dir = scratch_dir("reorder");
+        let mut storage = storage_in(&dir);
+        let mut elsewhere = item("b", "Bravo", 7);
+        elsewhere.group_id = Some("other".to_string());
+        storage.items_data.items = vec![item("a", "Alpha", 0), elsewhere, item("c", "Charlie", 2)];
+
+        let reordered = storage.reorder_items(vec!["c".into(), "a".into()]).unwrap();
+
+        // `b` was not in the list — it is filed in another group — so it keeps
+        // its own number and its own place rather than being renumbered.
+        let order: Vec<&str> = reordered.iter().map(|item| item.id.as_str()).collect();
+        assert_eq!(order, ["c", "a", "b"]);
+        assert_eq!(
+            reordered
+                .iter()
+                .map(|item| (item.id.as_str(), item.sort_order))
+                .collect::<Vec<_>>(),
+            vec![("c", 0), ("a", 1), ("b", 7)]
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn planning_an_import_touches_nothing_and_skips_what_is_already_there() {
+        let dir = scratch_dir("plan");
+        let mut storage = storage_in(&dir);
+        storage.items_data.items = vec![item("a", "Alpha", 0)];
+        let file = dir.join("Bravo.exe");
+        fs::write(&file, b"x").unwrap();
+
+        let drafts = storage
+            .plan_import_paths(&[
+                file.to_string_lossy().to_string(),
+                // The same file twice, and one that is not an app at all.
+                file.to_string_lossy().to_string(),
+                dir.join("notes.txt").to_string_lossy().to_string(),
+            ])
+            .unwrap();
+
+        assert_eq!(drafts.len(), 1);
+        assert_eq!(drafts[0].name, "Bravo");
+        // Planning resolves no icon — that is the half that runs without the
+        // lock — and writes nothing at all.
+        assert!(drafts[0].icon_path.is_none());
+        assert_eq!(storage.items_data.items.len(), 1);
+        assert!(!storage.items_path.exists());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn committing_skips_what_arrived_while_the_icons_were_being_read() {
+        let dir = scratch_dir("commit");
+        let mut storage = storage_in(&dir);
+        let first = dir.join("Alpha.exe");
+        let second = dir.join("Bravo.exe");
+        fs::write(&first, b"x").unwrap();
+        fs::write(&second, b"x").unwrap();
+
+        let drafts = storage
+            .plan_import_paths(&[
+                first.to_string_lossy().to_string(),
+                second.to_string_lossy().to_string(),
+            ])
+            .unwrap();
+        assert_eq!(drafts.len(), 2);
+
+        // Somebody else adds the second one in the meantime — the window in
+        // which the icons are extracted with the lock released.
+        let mut racing = item("raced", "Bravo", 0);
+        racing.target = second.to_string_lossy().to_string();
+        storage.items_data.items.push(racing);
+
+        let created = storage.commit_import(drafts).unwrap();
+        assert_eq!(created.len(), 1);
+        assert_eq!(created[0].name, "Alpha");
+        assert_eq!(storage.items_data.items.len(), 2);
+        assert!(storage.items_path.exists());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn normalize_fills_missing_timestamps_and_drops_stale_flags() {
+        let dir = scratch_dir("normalize");
+        let mut storage = storage_in(&dir);
+        let mut broken = item("a", "Alpha", 0);
+        broken.created_at.clear();
+        broken.updated_at.clear();
+        storage.items_data.items = vec![broken];
+        storage.items_data.untrusted_item_ids = vec!["a".into(), "gone".into()];
+
+        assert!(storage.normalize());
+        assert!(!storage.items_data.items[0].created_at.is_empty());
+        assert_eq!(storage.items_data.untrusted_item_ids, ["a"]);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_import_flags_what_runs_a_command_and_asks_before_the_first_launch() {
+        let dir = scratch_dir("import-trust");
+        let mut storage = storage_in(&dir);
+        let staging = dir.join("icons.importing");
+        fs::create_dir_all(&staging).unwrap();
+
+        let mut command = item("cmd", "Deploy", 0);
+        command.kind = LaunchItemKind::Command;
+        command.command = Some("deploy --prod".into());
+        let mut scenario = item("scn", "Morning", 1);
+        scenario.kind = LaunchItemKind::Scenario;
+        scenario.steps = vec![LaunchStep {
+            kind: StepKind::Command,
+            target: "git pull".into(),
+        }];
+        let mut elevated = item("admin", "Sniffer", 2);
+        elevated.run_as_admin = true;
+
+        storage
+            .apply_import(PreparedImport {
+                items_data: PersistedItems {
+                    items: vec![command, scenario, elevated, item("plain", "Editor", 3)],
+                    groups: Vec::new(),
+                    untrusted_item_ids: Vec::new(),
+                },
+                settings: Settings::default(),
+                staging_dir: staging,
+            })
+            .unwrap();
+
+        let mut flagged = storage.items_data.untrusted_item_ids.clone();
+        flagged.sort();
+        assert_eq!(flagged, ["admin", "cmd", "scn"]);
+        assert_eq!(storage.bootstrap().untrusted_item_ids.len(), 3);
+
+        storage.acknowledge_item("cmd").unwrap();
+        assert!(!storage
+            .items_data
+            .untrusted_item_ids
+            .contains(&"cmd".to_string()));
+        // Acknowledging twice is not an error, it is just nothing to do.
+        storage.acknowledge_item("cmd").unwrap();
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

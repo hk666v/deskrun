@@ -1,4 +1,4 @@
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 
 use anyhow::Result;
 use tauri::AppHandle;
@@ -30,6 +30,17 @@ impl AppState {
             .storage
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()))
+    }
+
+    /// The lock if it is free right now, and nothing otherwise. For the callers
+    /// that fire many times a second and whose work can be dropped: a window
+    /// move that waits behind an import would freeze the window it is moving.
+    pub fn try_lock(&self) -> Option<MutexGuard<'_, StorageState>> {
+        match self.storage.try_lock() {
+            Ok(guard) => Some(guard),
+            Err(TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
+            Err(TryLockError::WouldBlock) => None,
+        }
     }
 
     /// Records a non-fatal problem from startup so the UI can surface it. The

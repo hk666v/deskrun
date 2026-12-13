@@ -76,6 +76,11 @@ export function toggleFavorite(itemId: string, favorite: boolean) {
   return invoke<LaunchItem>("toggle_favorite", { itemId, favorite });
 }
 
+/// Marks an imported item as looked at, so only its first launch is confirmed.
+export function acknowledgeItem(itemId: string) {
+  return invoke<void>("acknowledge_item", { itemId });
+}
+
 export function importPaths(paths: string[]) {
   return invoke<LaunchItem[]>("import_paths", { paths });
 }

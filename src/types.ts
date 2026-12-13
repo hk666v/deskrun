@@ -98,6 +98,12 @@ export interface BootstrapData {
   configDirectory: ConfigDirectoryInfo;
   /** A non-fatal startup problem to surface, such as the hotkey being taken. */
   startupWarning: string | null;
+  /**
+   * Items that arrived with an imported config, run a command or ask for
+   * elevation, and have not been launched once yet. The launcher confirms
+   * before the first launch of each.
+   */
+  untrustedItemIds: string[];
 }
 
 export interface CreateItemPayload {

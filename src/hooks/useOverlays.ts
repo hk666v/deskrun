@@ -106,7 +106,24 @@ export function useOverlays() {
   const scheduleHoverPreview = (item: LaunchItem, x: number, y: number) => {
     const visible = hoverPreview();
     if (visible?.item.id === item.id) {
+      // The panel is already describing this row. Moving the pointer a pixel
+      // inside it used to replace the state and re-lay out the panel on every
+      // single mousemove, so only a real move is worth a new position.
+      if (Math.abs(visible.x - x) < 4 && Math.abs(visible.y - y) < 4) {
+        return;
+      }
+
       setHoverPreview({ item, x, y });
+      return;
+    }
+
+    // The same holds while the panel is still waiting to appear: the pointer
+    // moves a good deal in the 180ms before it does.
+    if (
+      pendingHoverPreview?.item.id === item.id &&
+      Math.abs(pendingHoverPreview.x - x) < 4 &&
+      Math.abs(pendingHoverPreview.y - y) < 4
+    ) {
       return;
     }
 

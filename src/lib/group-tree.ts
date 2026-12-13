@@ -123,6 +123,44 @@ export function groupPathLabel(groups: Group[], groupId: string): string {
   return names.join(" / ");
 }
 
+/// Every group's path label, built in one pass.
+///
+/// `groupPathLabel` finds each parent with a scan of the whole list, so asking
+/// it once per group was O(groups² · depth) — paid again on every change to the
+/// library. This walks each branch once and reuses what it has already built.
+export function groupPathLabels(groups: Group[]): Map<string, string> {
+  const byId = new Map(groups.map((group) => [group.id, group]));
+  const labels = new Map<string, string>();
+
+  // `null` means the chain cannot be followed any further: an unknown parent,
+  // or a loop. The backend keeps the tree acyclic, so a loop only reaches here
+  // from a hand-edited config, and the guard is what stops it hanging.
+  const labelOf = (groupId: string, seen: Set<string>): string | null => {
+    const known = labels.get(groupId);
+    if (known !== undefined) {
+      return known;
+    }
+
+    const group = byId.get(groupId);
+    if (!group || seen.has(groupId)) {
+      return null;
+    }
+
+    seen.add(groupId);
+    const parentId = group.parentId ?? null;
+    const parentLabel = parentId ? labelOf(parentId, seen) : null;
+    const label = parentLabel === null ? group.name : `${parentLabel} / ${group.name}`;
+    labels.set(groupId, label);
+    return label;
+  };
+
+  for (const group of groups) {
+    labelOf(group.id, new Set());
+  }
+
+  return labels;
+}
+
 /// Walks the tree the way the column draws it, leaving out the branches that are
 /// collapsed.
 export function flattenGroups(

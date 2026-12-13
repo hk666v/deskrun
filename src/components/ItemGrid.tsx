@@ -42,7 +42,10 @@ const QUERY_ACTION_TAG: Record<QueryAction["kind"], string> = {
 export function ItemGrid(props: ItemGridProps) {
   const [draggedId, setDraggedId] = createSignal<string | null>(null);
   const [overId, setOverId] = createSignal<string | null>(null);
-  let gridRef: HTMLDivElement | undefined;
+  // A signal rather than a plain variable: the grid element is inside a `Show`,
+  // so it appears and disappears with the item list, and an effect that read a
+  // plain `let` would never learn that the element it measures had arrived.
+  const [gridRef, setGridRef] = createSignal<HTMLDivElement>();
 
   // The grouping lives in one place because the keyboard walk has to agree with
   // it: see `displayOrder`.
@@ -52,12 +55,19 @@ export function ItemGrid(props: ItemGridProps) {
   // resolved to, which depends on window width and on whether a scrollbar is
   // present. Measuring the used track list is the only reliable source.
   createEffect(() => {
-    const element = gridRef;
+    const element = gridRef();
     if (!element || props.viewMode !== "grid") {
       return;
     }
 
     const report = () => {
+      // An element that has left the document measures as nothing at all, and
+      // reporting that would walk the selection one row at a time until the
+      // grid came back.
+      if (!element.isConnected) {
+        return;
+      }
+
       const tracks = getComputedStyle(element).gridTemplateColumns
         .split(" ")
         .filter((track) => track.length > 0).length;
@@ -298,7 +308,7 @@ export function ItemGrid(props: ItemGridProps) {
           when={props.viewMode === "list" && props.sectioned}
           fallback={
             <div
-              ref={gridRef}
+              ref={setGridRef}
               data-item-list
               class={
                 props.viewMode === "list"

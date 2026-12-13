@@ -6,7 +6,7 @@ use tauri_plugin_opener::OpenerExt;
 
 use crate::{
     app_state::SharedState,
-    discovery, hotkey, launcher,
+    discovery, hotkey, icons, launcher,
     models::{
         normalized_ui_scale, BootstrapData, CreateItemPayload, DiscoveryCandidate,
         DiscoveryCandidateImport, DiscoveryScanOptions, Group, LaunchItem, Settings,
@@ -14,13 +14,20 @@ use crate::{
     },
 };
 
+/// Reading the library clones every item and every group, which is not work for
+/// the main thread — and a command without `async` runs there, stalling the
+/// window behind a library of any size.
 #[tauri::command]
-pub fn get_bootstrap_data(
+pub async fn get_bootstrap_data(
     app: AppHandle,
     state: State<'_, SharedState>,
 ) -> Result<BootstrapData, String> {
-    let storage = state.lock()?;
-    bootstrap_data(&app, &storage)
+    let shared = state.inner().clone();
+    blocking(move || {
+        let storage = shared.lock()?;
+        bootstrap_data(&app, &storage)
+    })
+    .await
 }
 
 /// Runs a storage or icon task on the blocking pool.
@@ -168,16 +175,27 @@ pub async fn import_paths(
 ) -> Result<Vec<LaunchItem>, String> {
     let shared = state.inner().clone();
 
-    // Icon extraction and PNG encoding per path is slow enough to visibly freeze
-    // the window, so keep it off the main thread.
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
+        let (mut drafts, icons_dir) = {
+            let storage = shared.lock()?;
+            let drafts = storage
+                .plan_import_paths(&paths)
+                .map_err(|error| format!("{error:#}"))?;
+            (drafts, storage.icons_dir.clone())
+        };
+
+        // Icon extraction and PNG encoding per path is the slow half of an
+        // import, and it runs with the lock released: holding it across eighty
+        // files froze the window, and queued the hotkey and tray callbacks
+        // behind it, for as long as the folder took to read.
+        icons::resolve_icons(&mut drafts, &icons_dir).map_err(|error| format!("{error:#}"))?;
+
         let mut storage = shared.lock()?;
         storage
-            .import_paths(paths)
+            .commit_import(drafts)
             .map_err(|error| format!("{error:#}"))
     })
     .await
-    .map_err(|error| format!("import task failed: {error}"))?
 }
 
 #[tauri::command]
@@ -208,14 +226,23 @@ pub async fn import_discovery_candidates(
 ) -> Result<Vec<LaunchItem>, String> {
     let shared = state.inner().clone();
 
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
+        let (mut drafts, icons_dir) = {
+            let storage = shared.lock()?;
+            let drafts = storage
+                .plan_import_candidates(candidates)
+                .map_err(|error| format!("{error:#}"))?;
+            (drafts, storage.icons_dir.clone())
+        };
+
+        icons::resolve_icons(&mut drafts, &icons_dir).map_err(|error| format!("{error:#}"))?;
+
         let mut storage = shared.lock()?;
         storage
-            .import_discovery_candidates(candidates)
+            .commit_import(drafts)
             .map_err(|error| format!("{error:#}"))
     })
     .await
-    .map_err(|error| format!("import task failed: {error}"))?
 }
 
 #[tauri::command]
@@ -244,13 +271,20 @@ pub async fn launch_item_as_admin(
 /// failed, to tell "this was uninstalled" apart from the rest of what can go
 /// wrong — the frontend offers to delete the item only for that case.
 #[tauri::command]
-pub fn item_target_gone(state: State<'_, SharedState>, item_id: String) -> Result<bool, String> {
-    let storage = state.lock()?;
-    let item = storage
-        .get_item(&item_id)
-        .ok_or_else(|| "launch item not found".to_string())?;
+pub async fn item_target_gone(
+    state: State<'_, SharedState>,
+    item_id: String,
+) -> Result<bool, String> {
+    let shared = state.inner().clone();
+    blocking(move || {
+        let storage = shared.lock()?;
+        let item = storage
+            .get_item(&item_id)
+            .ok_or_else(|| "launch item not found".to_string())?;
 
-    Ok(launcher::target_is_gone(&item.kind, &item.target))
+        Ok(launcher::target_is_gone(&item.kind, &item.target))
+    })
+    .await
 }
 
 fn run_item(
@@ -315,7 +349,7 @@ pub async fn toggle_favorite(
 }
 
 #[tauri::command]
-pub fn set_hotkey(
+pub async fn set_hotkey(
     app: AppHandle,
     state: State<'_, SharedState>,
     hotkey: String,
@@ -330,50 +364,56 @@ pub fn set_hotkey(
     hotkey::register_hotkey(&app, Some(&previous), &hotkey)
         .map_err(|error| format!("{error:#}"))?;
 
-    let mut storage = state.lock()?;
-    storage
-        .set_hotkey(hotkey)
-        .map_err(|error| format!("{error:#}"))?;
-    Ok(storage.settings().clone())
+    // Registering is the part that belongs on the main thread; the write that
+    // follows is an fsync, and is not.
+    let shared = state.inner().clone();
+    blocking(move || {
+        let mut storage = shared.lock()?;
+        storage
+            .set_hotkey(hotkey)
+            .map_err(|error| format!("{error:#}"))?;
+        Ok(storage.settings().clone())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn set_launch_on_startup(
+pub async fn set_launch_on_startup(
     app: AppHandle,
     state: State<'_, SharedState>,
     enabled: bool,
 ) -> Result<Settings, String> {
-    let mut storage = state.lock()?;
-    apply_launch_on_startup(&app, &mut storage, enabled)?;
-    Ok(storage.settings().clone())
+    // The registry write is the half that can fail, so it goes first: a refused
+    // login item must not leave a setting on disk the registry does not have.
+    set_autolaunch(&app, enabled)?;
+
+    update_settings(state, move |storage| storage.set_launch_on_startup(enabled)).await
 }
 
 #[tauri::command]
-pub fn set_close_on_launch(
+pub async fn set_close_on_launch(
     state: State<'_, SharedState>,
     close_on_launch: bool,
 ) -> Result<Settings, String> {
-    let mut storage = state.lock()?;
-    storage
-        .set_close_on_launch(close_on_launch)
-        .map_err(|error| format!("{error:#}"))?;
-    Ok(storage.settings().clone())
+    update_settings(state, move |storage| {
+        storage.set_close_on_launch(close_on_launch)
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn set_follow_cursor_monitor(
+pub async fn set_follow_cursor_monitor(
     state: State<'_, SharedState>,
     follow: bool,
 ) -> Result<Settings, String> {
-    let mut storage = state.lock()?;
-    storage
-        .set_follow_cursor_monitor(follow)
-        .map_err(|error| format!("{error:#}"))?;
-    Ok(storage.settings().clone())
+    update_settings(state, move |storage| {
+        storage.set_follow_cursor_monitor(follow)
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn set_ui_scale(
+pub async fn set_ui_scale(
     app: AppHandle,
     state: State<'_, SharedState>,
     scale: f64,
@@ -384,83 +424,78 @@ pub fn set_ui_scale(
     // must not leave a size on disk that the interface never actually took.
     hotkey::apply_ui_scale(&app, normalized).map_err(|error| error.to_string())?;
 
-    let mut storage = state.lock()?;
-    storage
-        .set_ui_scale(normalized)
-        .map_err(|error| format!("{error:#}"))?;
-    Ok(storage.settings().clone())
+    update_settings(state, move |storage| storage.set_ui_scale(normalized)).await
 }
 
 #[tauri::command]
-pub fn set_sidebar_collapsed(
+pub async fn set_sidebar_collapsed(
     state: State<'_, SharedState>,
     collapsed: bool,
 ) -> Result<Settings, String> {
-    let mut storage = state.lock()?;
-    storage
-        .set_sidebar_collapsed(collapsed)
-        .map_err(|error| format!("{error:#}"))?;
-    Ok(storage.settings().clone())
+    update_settings(state, move |storage| {
+        storage.set_sidebar_collapsed(collapsed)
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn set_focus_search_key(
+pub async fn set_focus_search_key(
     state: State<'_, SharedState>,
     value: String,
 ) -> Result<Settings, String> {
-    let mut storage = state.lock()?;
-    storage
-        .set_focus_search_key(value)
-        .map_err(|error| format!("{error:#}"))?;
-    Ok(storage.settings().clone())
+    update_settings(state, move |storage| storage.set_focus_search_key(value)).await
 }
 
 #[tauri::command]
-pub fn set_toggle_sidebar_key(
+pub async fn set_toggle_sidebar_key(
     state: State<'_, SharedState>,
     value: String,
 ) -> Result<Settings, String> {
-    let mut storage = state.lock()?;
-    storage
-        .set_toggle_sidebar_key(value)
-        .map_err(|error| format!("{error:#}"))?;
-    Ok(storage.settings().clone())
+    update_settings(state, move |storage| storage.set_toggle_sidebar_key(value)).await
 }
 
 #[tauri::command]
-pub fn set_display_mode(
+pub async fn set_display_mode(
     state: State<'_, SharedState>,
     display_mode: String,
 ) -> Result<Settings, String> {
-    let mut storage = state.lock()?;
-    storage
-        .set_display_mode(display_mode)
-        .map_err(|error| error.to_string())?;
-    Ok(storage.settings().clone())
+    update_settings(state, move |storage| storage.set_display_mode(display_mode)).await
 }
 
 #[tauri::command]
-pub fn set_accent(state: State<'_, SharedState>, accent: String) -> Result<Settings, String> {
-    let mut storage = state.lock()?;
-    storage
-        .set_accent(accent)
-        .map_err(|error| error.to_string())?;
-    Ok(storage.settings().clone())
+pub async fn set_accent(state: State<'_, SharedState>, accent: String) -> Result<Settings, String> {
+    update_settings(state, move |storage| storage.set_accent(accent)).await
 }
 
 #[tauri::command]
-pub fn set_density(state: State<'_, SharedState>, density: String) -> Result<Settings, String> {
-    let mut storage = state.lock()?;
-    storage
-        .set_density(density)
-        .map_err(|error| error.to_string())?;
-    Ok(storage.settings().clone())
+pub async fn set_density(
+    state: State<'_, SharedState>,
+    density: String,
+) -> Result<Settings, String> {
+    update_settings(state, move |storage| storage.set_density(density)).await
+}
+
+/// Every settings write has the same shape: take the lock, change one field,
+/// rewrite the document with an fsync, hand back the settings. Running it on
+/// the blocking pool is what keeps that fsync off the main thread, where a
+/// command without `async` would otherwise run it.
+async fn update_settings<F>(state: State<'_, SharedState>, change: F) -> Result<Settings, String>
+where
+    F: FnOnce(&mut crate::storage::StorageState) -> anyhow::Result<()> + Send + 'static,
+{
+    let shared = state.inner().clone();
+    blocking(move || {
+        let mut storage = shared.lock()?;
+        change(&mut storage).map_err(|error| format!("{error:#}"))?;
+        Ok(storage.settings().clone())
+    })
+    .await
 }
 
 /// Records the size the user dragged the window to. Returns only the settings,
 /// since nothing else can have changed and this runs while the mouse is moving.
 #[tauri::command]
-pub fn sync_window_size(
+pub async fn sync_window_size(
     app: AppHandle,
     state: State<'_, SharedState>,
     width: u32,
@@ -468,11 +503,16 @@ pub fn sync_window_size(
 ) -> Result<Settings, String> {
     let limits =
         hotkey::sync_window_size(&app, width, height).map_err(|error| format!("{error:#}"))?;
-    let mut storage = state.lock()?;
-    storage
-        .set_window_size(width, height, &limits)
-        .map_err(|error| format!("{error:#}"))?;
-    Ok(storage.settings().clone())
+
+    let shared = state.inner().clone();
+    blocking(move || {
+        let mut storage = shared.lock()?;
+        storage
+            .set_window_size(width, height, &limits)
+            .map_err(|error| format!("{error:#}"))?;
+        Ok(storage.settings().clone())
+    })
+    .await
 }
 
 /// Moves the config to another folder. The copy runs without the storage lock,
@@ -654,9 +694,29 @@ fn read_icon_data_url(canonical_root: &Path, icon_path: &str) -> Result<String, 
 
     let bytes = std::fs::read(&canonical_icon).map_err(|error| format!("{error:#}"))?;
     Ok(format!(
-        "data:image/png;base64,{}",
+        "data:{};base64,{}",
+        icon_mime(&canonical_icon),
         base64::engine::general_purpose::STANDARD.encode(bytes)
     ))
+}
+
+/// The media type the webview has to be told. The cache itself only holds PNGs,
+/// but a custom icon can be a JPEG, an ICO or a WebP, and labelling those
+/// `image/png` made them fail to render with no hint as to why.
+fn icon_mime(path: &Path) -> &'static str {
+    match path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(|extension| extension.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("ico") => "image/x-icon",
+        Some("bmp") => "image/bmp",
+        Some("webp") => "image/webp",
+        Some("gif") => "image/gif",
+        _ => "image/png",
+    }
 }
 
 pub fn apply_launch_on_startup(
@@ -664,19 +724,37 @@ pub fn apply_launch_on_startup(
     storage: &mut crate::storage::StorageState,
     enabled: bool,
 ) -> Result<(), String> {
-    if enabled {
-        app.autolaunch()
-            .enable()
-            .map_err(|error| error.to_string())?;
-    } else {
-        app.autolaunch()
-            .disable()
-            .map_err(|error| error.to_string())?;
-    }
-
+    set_autolaunch(app, enabled)?;
     storage
         .set_launch_on_startup(enabled)
         .map_err(|error| error.to_string())
+}
+
+/// The registry half of the login item, on its own so the command can do it
+/// before the storage write rather than under the lock.
+fn set_autolaunch(app: &AppHandle, enabled: bool) -> Result<(), String> {
+    if enabled {
+        app.autolaunch().enable().map_err(|error| error.to_string())
+    } else {
+        app.autolaunch()
+            .disable()
+            .map_err(|error| error.to_string())
+    }
+}
+
+#[tauri::command]
+pub async fn acknowledge_item(
+    state: State<'_, SharedState>,
+    item_id: String,
+) -> Result<(), String> {
+    let shared = state.inner().clone();
+    blocking(move || {
+        let mut storage = shared.lock()?;
+        storage
+            .acknowledge_item(&item_id)
+            .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 fn bootstrap_data(
@@ -684,8 +762,17 @@ fn bootstrap_data(
     storage: &crate::storage::StorageState,
 ) -> Result<BootstrapData, String> {
     let mut data = storage.bootstrap();
-    data.startup_warning = app
+    // Two things can be worth saying at startup — a hotkey somebody else owns
+    // and a config document that had to be moved aside — and neither is a
+    // reason to hide the other.
+    if let Some(warning) = app
         .try_state::<SharedState>()
-        .and_then(|state| state.startup_warning());
+        .and_then(|state| state.startup_warning())
+    {
+        data.startup_warning = Some(match data.startup_warning.take() {
+            Some(existing) => format!("{existing} {warning}"),
+            None => warning,
+        });
+    }
     Ok(data)
 }

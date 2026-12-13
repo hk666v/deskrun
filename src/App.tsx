@@ -1,52 +1,43 @@
-import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
+import { Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
+  acknowledgeItem,
   createGroup,
   createItem,
   deleteGroup,
   deleteItem,
   duplicateItem,
-  exportConfig,
   getBootstrapData,
   hideMainWindow,
-  importConfig,
   importPaths,
   itemTargetGone,
   launchItem,
   launchItemAsAdmin,
   moveGroup,
-  openConfigDirectory,
   renameGroup,
   reorderItems,
-  setAccent,
-  setConfigDirectory,
-  setCloseOnLaunch,
-  setDensity,
-  setDisplayMode,
-  setFocusSearchKey,
-  setFollowCursorMonitor,
-  setHotkey,
-  setLaunchOnStartup,
   setSidebarCollapsed,
-  setToggleSidebarKey,
-  setUiScale,
   syncWindowSize,
   toggleFavorite,
   updateItem,
 } from "./lib/commands";
 import { GroupSidebar } from "./components/GroupSidebar";
 import { DiscoveryPanel } from "./components/DiscoveryPanel";
-import { ItemEditorDialog } from "./components/ItemEditorDialog";
+import {
+  ItemEditorDialog,
+  type ItemEditorPayload,
+} from "./components/ItemEditorDialog";
 import { ItemContextMenu } from "./components/ItemContextMenu";
 import { ItemGrid } from "./components/ItemGrid";
+import { HoverPreview } from "./components/HoverPreview";
 import { LauncherShell } from "./components/LauncherShell";
 import { SearchBar } from "./components/SearchBar";
 import { SettingsPanel } from "./components/SettingsPanel";
 import { copyText } from "./lib/clipboard";
 import { buildCommandPreview } from "./lib/command-preview";
-import { displayOrder } from "./lib/item-order";
+import { displayOrder, hasBeenLaunched } from "./lib/item-order";
 import { childrenOf, flattenGroups } from "./lib/group-tree";
 import type { QueryAction } from "./lib/query-actions";
 import { t } from "./lib/i18n";
@@ -58,6 +49,7 @@ import {
 import { revealItemLocation } from "./lib/location";
 import type {
   ConfigDirectoryInfo,
+  CreateItemPayload,
   Group,
   LaunchItem,
   Settings,
@@ -66,6 +58,7 @@ import { useDiscovery } from "./hooks/useDiscovery";
 import { useSearch } from "./hooks/useSearch";
 import { useOverlays } from "./hooks/useOverlays";
 import { useKeyboardNavigation } from "./hooks/useKeyboardNavigation";
+import { useSettingsCommands } from "./hooks/useSettingsCommands";
 
 /// The panel's entrance state: hidden with the window, playing its entrance, or
 /// simply sitting there.
@@ -107,31 +100,56 @@ function describeError(error: unknown) {
   return String(error);
 }
 
-/// The short tag the cards use for an item whose icon is missing, repeated here
-/// so the preview's header matches what the row it describes showed.
-const PREVIEW_KIND_TAG: Record<LaunchItem["kind"], string> = {
-  exe: "EXE",
-  link: "LNK",
-  folder: "DIR",
-  url: "URL",
-  command: "CMD",
-  scenario: "SCN",
-};
+/// The item each new-item mode builds from the editor's answer. The four
+/// branches used to be four near-identical blocks in `onSave`.
+function createPayloadFor(
+  mode: "create-url" | "create-command" | "create-scenario",
+  payload: ItemEditorPayload,
+): CreateItemPayload {
+  const shared = {
+    name: payload.name,
+    note: payload.note,
+    alias: payload.alias,
+    groupId: payload.groupId,
+  };
 
-function previewKindTag(kind: LaunchItem["kind"]) {
-  return PREVIEW_KIND_TAG[kind];
+  switch (mode) {
+    case "create-url":
+      return { ...shared, kind: "url", target: payload.target };
+    case "create-command":
+      return {
+        ...shared,
+        kind: "command",
+        target: payload.command ?? payload.target,
+        command: payload.command,
+        fixedArgs: payload.fixedArgs,
+        runtimeArgs: payload.runtimeArgs,
+        workingDir: payload.workingDir,
+        keepOpen: payload.keepOpen,
+        runAsAdmin: payload.runAsAdmin,
+      };
+    case "create-scenario":
+      return { ...shared, kind: "scenario", target: "", steps: payload.steps };
+  }
 }
 
-function previewKindLabel(kind: LaunchItem["kind"]) {
-  return kind === "exe" || kind === "link"
-    ? t("preview.kindApp")
-    : kind === "folder"
-      ? t("preview.kindFolder")
-      : kind === "url"
-        ? t("preview.kindUrl")
-        : kind === "scenario"
-          ? t("preview.kindScenario")
-          : t("preview.kindCommand");
+function createdMessage(
+  mode: "create-url" | "create-command" | "create-scenario",
+  created: LaunchItem,
+) {
+  return mode === "create-url"
+    ? t("app.urlCreated")
+    : mode === "create-command"
+      ? t("app.commandCreated")
+      : t("app.scenarioCreated", { name: created.name });
+}
+
+/// Which band of a sectioned list an item is drawn in. The bands come from what
+/// an item *is* — pinned, used, unused — so a drop that crosses them cannot be
+/// honoured by reordering: the next render would put the row back. Mirrors
+/// `groupItems` in `lib/item-order.ts`.
+function bandOf(item: LaunchItem) {
+  return item.isFavorite ? "pinned" : hasBeenLaunched(item) ? "recent" : "unused";
 }
 
 function App() {
@@ -164,9 +182,17 @@ function App() {
   const [summonPhase, setSummonPhase] = createSignal<SummonPhase>("dormant");
   const [feedback, setFeedback] = createSignal("");
   const [startupWarning, setStartupWarning] = createSignal("");
+  /// Imported items that run a command or ask for elevation and have not been
+  /// launched once yet. The backend keeps the list, so a restart does not turn
+  /// a config somebody handed over into something that runs unheard.
+  const [untrustedItemIds, setUntrustedItemIds] = createSignal<string[]>([]);
   let searchInput!: HTMLInputElement;
   let feedbackTimer: number | undefined;
   let summonTimer: number | undefined;
+  /// Which drag the last reorder response belongs to. Two drops in quick
+  /// succession come back in whatever order the disk finishes them, and only
+  /// the newer one may move the rows.
+  let reorderToken = 0;
 
   const isGroupExpanded = (groupId: string) => !collapsedGroups().has(groupId);
 
@@ -230,6 +256,7 @@ function App() {
     setSettings(data.settings);
     setConfigDirectoryInfo(data.configDirectory);
     setStartupWarning(data.startupWarning ?? "");
+    setUntrustedItemIds(data.untrustedItemIds ?? []);
     syncSelection(data.items);
   };
 
@@ -240,6 +267,7 @@ function App() {
     setSettings(data.settings);
     setConfigDirectoryInfo(data.configDirectory);
     setStartupWarning(data.startupWarning ?? "");
+    setUntrustedItemIds(data.untrustedItemIds ?? []);
   };
 
   const refresh = async () => {
@@ -356,6 +384,18 @@ function App() {
     }
   };
 
+  /// Answers the confirm bar. The button and the keyboard's Enter share this, so
+  /// the two paths cannot drift apart.
+  const confirmPendingAction = async () => {
+    const queued = pendingAction();
+    if (!queued) {
+      return;
+    }
+
+    setPendingAction(null);
+    await run(queued.action, t("app.actionFailed"));
+  };
+
   /// Hiding the sidebar is a decision about the window rather than about the
   /// moment, so it is remembered: a launcher is opened dozens of times a day,
   /// and putting the column back every time would make the setting useless.
@@ -379,6 +419,17 @@ function App() {
     }
   };
 
+  // What the settings drawer's controls do. The drawer itself stays a view.
+  const settingsCommands = useSettingsCommands({
+    setSettings,
+    applySettingsResponse,
+    applyBootstrapData,
+    setStartupWarning,
+    notify,
+    run,
+    withNativeDialog,
+  });
+
   const importSelectedPaths = async (paths: string[]) => {
     const created = await importPaths(paths);
     if (created.length === 0) {
@@ -396,7 +447,7 @@ function App() {
       const result = await withNativeDialog(() =>
         open({
           multiple: true,
-          filters: [{ name: "Apps", extensions: ["exe", "lnk"] }],
+          filters: [{ name: t("app.appsFilter"), extensions: ["exe", "lnk"] }],
         }),
       );
 
@@ -448,8 +499,43 @@ function App() {
     return items;
   });
 
+  /// An item that came in with an imported config and either runs a command or
+  /// asks for elevation is confirmed once, before its first launch. A config is
+  /// a file somebody else can hand over, and `cmd /C` will run whatever is in
+  /// it. The backend keeps the flag until it is acknowledged, so this is not
+  /// something a restart quietly forgets.
+  const queueImportedLaunch = (item: LaunchItem, asAdmin: boolean) => {
+    if (!untrustedItemIds().includes(item.id)) {
+      return false;
+    }
+
+    setPendingAction({
+      message:
+        asAdmin || item.runAsAdmin
+          ? t("app.untrustedAdminConfirm", { name: item.name })
+          : t("app.untrustedCommandConfirm", { name: item.name }),
+      confirm: t("app.launchAnyway"),
+      action: async () => {
+        // If this fails nothing launches: the item stays unacknowledged, and
+        // the next attempt asks again rather than running unheard.
+        await acknowledgeItem(item.id);
+        setUntrustedItemIds((current) => current.filter((id) => id !== item.id));
+        if (asAdmin) {
+          await handleLaunchAsAdmin(item);
+        } else {
+          await handleLaunch(item);
+        }
+      },
+    });
+    return true;
+  };
+
   const handleLaunch = async (item: LaunchItem) => {
     setContextMenu(null);
+    if (queueImportedLaunch(item, false)) {
+      return;
+    }
+
     try {
       await performLaunch(item);
     } catch (error) {
@@ -561,6 +647,10 @@ function App() {
   const handleLaunchAsAdmin = async (item: LaunchItem) => {
     setContextMenu(null);
     clearHoverPreview();
+    if (queueImportedLaunch(item, true)) {
+      return;
+    }
+
     await run(async () => {
       const launched = await launchItemAsAdmin(item.id);
       setItems((current) =>
@@ -619,11 +709,51 @@ function App() {
       return;
     }
 
+    // A sectioned list draws pinned, used and unused as three bands. The bands
+    // are not an order the user can edit, so a drop across them would look
+    // accepted and then snap back on the next render. Say so instead.
+    if (
+      shouldSectionListItems() &&
+      bandOf(scoped[fromIndex]) !== bandOf(scoped[toIndex])
+    ) {
+      notify(t("app.reorderSection"));
+      return;
+    }
+
     const nextIds = scoped.map((item) => item.id);
     const [moved] = nextIds.splice(fromIndex, 1);
     nextIds.splice(toIndex, 0, moved);
-    const updatedItems = await reorderItems(nextIds);
-    setItems(updatedItems);
+
+    // The backend numbers the ids it is handed, so applying the same numbering
+    // here moves the rows under the pointer at once instead of after the write.
+    // A newer drag wins: a response that arrives late must not put the rows
+    // back, and a failure puts back what was there before this drag.
+    const token = ++reorderToken;
+    const previous = items();
+    const order = new Map(nextIds.map((id, index) => [id, index]));
+    setItems((current) =>
+      current.map((item) => {
+        const next = order.get(item.id);
+        return next === undefined ? item : { ...item, sortOrder: next };
+      }),
+    );
+
+    try {
+      const updatedItems = await reorderItems(nextIds);
+      if (token === reorderToken) {
+        setItems(updatedItems);
+      }
+    } catch (error) {
+      if (token === reorderToken) {
+        setItems(previous);
+      }
+      notify(
+        t("app.errorWith", {
+          message: t("app.reorderError"),
+          error: describeError(error),
+        }),
+      );
+    }
   };
 
   /// Renames a group from the sidebar, and answers whether it worked so the row
@@ -711,13 +841,15 @@ function App() {
     pane,
     setPane,
     overlay: () =>
-      contextMenu()
-        ? "context-menu"
-        : editorState()
-          ? "editor"
-          : settingsOpen()
-            ? "settings"
-            : null,
+      pendingAction()
+        ? "confirm"
+        : contextMenu()
+          ? "context-menu"
+          : editorState()
+            ? "editor"
+            : settingsOpen()
+              ? "settings"
+              : null,
     settings,
     hasConfirmation,
     viewSteps,
@@ -730,6 +862,8 @@ function App() {
     onCloseContextMenu: () => setContextMenu(null),
     onCloseEditor: () => setEditorState(null),
     onCloseSettings: () => setSettingsOpen(false),
+    onCloseConfirm: () => setPendingAction(null),
+    onConfirmPending: confirmPendingAction,
     onHide: hideLauncher,
     onFocusSearch: focusSearch,
     onConfirm: confirmSelection,
@@ -1091,77 +1225,7 @@ function App() {
       </div>
 
       <Show when={hoverPreviewDisplay()}>
-        {(preview) => (
-        <div
-          class="overlay-glass pointer-events-none fixed z-float animate-pop-in overflow-hidden rounded-panel"
-          style={{
-            width: `${preview().width}px`,
-            left: `${preview().left}px`,
-            top: `${preview().top}px`,
-          }}
-        >
-          <div class="relative flex max-h-[240px] min-h-0 flex-col gap-3 overflow-y-auto p-3">
-            <div class="flex items-center gap-2.5 border-b border-line pb-2.5">
-              <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-sharp border border-line bg-fill font-mono text-micro text-fg-subtle">
-                {previewKindTag(preview().item.kind)}
-              </span>
-              <div class="min-w-0 flex-1">
-                <div class="truncate text-label font-medium text-fg">
-                  {preview().item.name}
-                </div>
-                <div class="mt-0.5 text-meta text-fg-faint">
-                  {previewKindLabel(preview().item.kind)}
-                </div>
-              </div>
-            </div>
-
-            <Show when={preview().item.kind === "command"}>
-              <div class="min-w-0 rounded-sharp bg-inset/60 px-2.5 py-2">
-                <div class="text-micro text-fg-subtle">{t("preview.command")}</div>
-                <div class="mt-1 font-mono text-data break-all whitespace-pre-wrap text-fg-muted">
-                  {buildCommandPreview(preview().item)}
-                </div>
-              </div>
-            </Show>
-
-            <Show when={preview().item.alias?.trim()}>
-              <div class="min-w-0 rounded-sharp bg-inset/60 px-2.5 py-2">
-                <div class="text-micro text-fg-subtle">{t("preview.alias")}</div>
-                <div class="mt-1 text-label break-words whitespace-pre-wrap text-fg-muted">
-                  {preview().item.alias}
-                </div>
-              </div>
-            </Show>
-
-            <Show when={preview().item.kind === "scenario"}>
-              <div class="min-w-0 rounded-sharp bg-inset/60 px-2.5 py-2">
-                <div class="text-micro text-fg-subtle">{t("preview.steps")}</div>
-                <ol class="mt-1 flex flex-col gap-1">
-                  <For each={preview().item.steps ?? []}>
-                    {(step, index) => (
-                      <li class="flex gap-2 text-data text-fg-muted">
-                        <span class="shrink-0 font-mono text-fg-faint">
-                          {index() + 1}.
-                        </span>
-                        <span class="min-w-0 truncate">{step.target}</span>
-                      </li>
-                    )}
-                  </For>
-                </ol>
-              </div>
-            </Show>
-
-            <Show when={preview().item.note?.trim()}>
-              <div class="min-w-0 rounded-sharp bg-inset/60 px-2.5 py-2">
-                <div class="text-micro text-fg-subtle">{t("preview.note")}</div>
-                <div class="mt-1 text-label break-words whitespace-pre-wrap text-fg-muted">
-                  {preview().item.note}
-                </div>
-              </div>
-            </Show>
-          </div>
-        </div>
-        )}
+        {(preview) => <HoverPreview preview={preview()} />}
       </Show>
 
       <ItemContextMenu
@@ -1196,69 +1260,26 @@ function App() {
         }}
         onSave={async (payload) => {
           const state = editorState();
-          if (state?.mode === "create-url") {
-            const created = await createItem({
-              kind: "url",
-              name: payload.name,
-              target: payload.target,
-              note: payload.note,
-              alias: payload.alias,
-              groupId: payload.groupId,
-            });
-            setItems((current) => [...current, created]);
-            notify(t("app.urlCreated"));
-          } else if (state?.mode === "create-command") {
-            const created = await createItem({
-              kind: "command",
-              name: payload.name,
-              target: payload.command ?? payload.target,
-              command: payload.command,
-              note: payload.note,
-              alias: payload.alias,
-              fixedArgs: payload.fixedArgs,
-              runtimeArgs: payload.runtimeArgs,
-              workingDir: payload.workingDir,
-              keepOpen: payload.keepOpen,
-              runAsAdmin: payload.runAsAdmin,
-              groupId: payload.groupId,
-            });
-            setItems((current) => [...current, created]);
-            notify(t("app.commandCreated"));
-          } else if (state?.mode === "create-scenario") {
-            const created = await createItem({
-              kind: "scenario",
-              name: payload.name,
-              target: "",
-              note: payload.note,
-              alias: payload.alias,
-              steps: payload.steps,
-              groupId: payload.groupId,
-            });
-            setItems((current) => [...current, created]);
-            notify(t("app.scenarioCreated", { name: created.name }));
-          } else if (state?.mode === "edit" && state.item) {
-            const updated = await updateItem({
-              id: state.item.id,
-              name: payload.name,
-              target: payload.target,
-              command: payload.command,
-              note: payload.note,
-              alias: payload.alias,
-              steps: payload.steps,
-              fixedArgs: payload.fixedArgs,
-              runtimeArgs: payload.runtimeArgs,
-              workingDir: payload.workingDir,
-              keepOpen: payload.keepOpen,
-              runAsAdmin: payload.runAsAdmin,
-              groupId: payload.groupId,
-              customIconPath: payload.customIconPath,
-              clearCustomIcon: payload.clearCustomIcon,
-            });
+          if (!state) {
+            return;
+          }
+
+          if (state.mode === "edit") {
+            if (!state.item) {
+              return;
+            }
+
+            const updated = await updateItem({ id: state.item.id, ...payload });
             setItems((current) =>
               current.map((entry) => (entry.id === updated.id ? updated : entry)),
             );
             notify(t("app.itemUpdated"));
+          } else {
+            const created = await createItem(createPayloadFor(state.mode, payload));
+            setItems((current) => [...current, created]);
+            notify(createdMessage(state.mode, created));
           }
+
           setEditorState(null);
         }}
       />
@@ -1268,114 +1289,7 @@ function App() {
         settings={settings()}
         configDirectory={configDirectory()}
         onClose={() => setSettingsOpen(false)}
-        onSetHotkey={(value) =>
-          run(async () => {
-            setSettings(await setHotkey(value));
-            notify(t("app.hotkeyUpdated"));
-          }, t("app.hotkeyError"))
-        }
-        onSetFocusSearchKey={(value) =>
-          run(async () => {
-            setSettings(await setFocusSearchKey(value));
-          }, t("app.shortcutError"))
-        }
-        onSetToggleSidebarKey={(value) =>
-          run(async () => {
-            setSettings(await setToggleSidebarKey(value));
-          }, t("app.shortcutError"))
-        }
-        onToggleStartup={(value) =>
-          run(async () => {
-            setSettings(await setLaunchOnStartup(value));
-            notify(value ? t("app.startupOn") : t("app.startupOff"));
-          }, t("app.startupError"))
-        }
-        onToggleCloseOnLaunch={(value) =>
-          run(async () => {
-            setSettings(await setCloseOnLaunch(value));
-            notify(value ? t("app.closeOnLaunchOn") : t("app.closeOnLaunchOff"));
-          }, t("app.settingError"))
-        }
-        onToggleFollowCursor={(value) =>
-          run(async () => {
-            setSettings(await setFollowCursorMonitor(value));
-            notify(
-              value ? t("app.followCursorOn") : t("app.followCursorOff"),
-            );
-          }, t("app.settingError"))
-        }
-        onSetDisplayMode={(value) =>
-          run(async () => {
-            setSettings(await setDisplayMode(value));
-            notify(value === "list" ? t("app.listEnabled") : t("app.gridEnabled"));
-          }, t("app.displayModeError"))
-        }
-        onSetAccent={(value) =>
-          run(async () => {
-            setSettings(await setAccent(value));
-          }, t("app.settingError"))
-        }
-        onSetDensity={(value) =>
-          run(async () => {
-            setSettings(await setDensity(value));
-          }, t("app.settingError"))
-        }
-        onSetUiScale={(value) =>
-          run(async () => {
-            setSettings(await setUiScale(value));
-            notify(t("app.uiScale", { percent: Math.round(value * 100) }));
-          }, t("app.uiScaleError"))
-        }
-        onChooseConfigDirectory={() =>
-          run(async () => {
-            const result = await withNativeDialog(() =>
-              open({ directory: true, multiple: false }),
-            );
-            if (typeof result !== "string") {
-              return;
-            }
-
-            applySettingsResponse(await setConfigDirectory(result));
-            notify(t("app.configDirUpdated"));
-          }, t("app.configDirError"))
-        }
-        onOpenConfigDirectory={() =>
-          run(async () => {
-            await withNativeDialog(() => openConfigDirectory());
-            notify(t("app.configDirOpened"));
-          }, t("app.configDirOpenError"))
-        }
-        onResetConfigDirectory={() =>
-          run(async () => {
-            applySettingsResponse(await setConfigDirectory(null));
-            notify(t("app.configDirReset"));
-          }, t("app.configDirResetError"))
-        }
-        onExportConfig={() =>
-          run(async () => {
-            const result = await withNativeDialog(() =>
-              open({ directory: true, multiple: false }),
-            );
-            if (typeof result !== "string") {
-              return;
-            }
-
-            notify(t("app.exported", { path: await exportConfig(result) }));
-          }, t("app.exportError"))
-        }
-        onImportConfig={() =>
-          run(async () => {
-            const result = await withNativeDialog(() =>
-              open({ directory: true, multiple: false }),
-            );
-            if (typeof result !== "string") {
-              return;
-            }
-
-            applyBootstrapData(await importConfig(result));
-            notify(t("app.configImported"));
-          }, t("app.importConfigError"))
-        }
+        {...settingsCommands}
       />
 
       <Show when={pendingAction()}>
@@ -1384,11 +1298,7 @@ function App() {
             <p class="min-w-0 flex-1 text-label text-fg-muted">{pending().message}</p>
             <button
               type="button"
-              onClick={async () => {
-                const queued = pending();
-                setPendingAction(null);
-                await run(queued.action, t("app.actionFailed"));
-              }}
+              onClick={confirmPendingAction}
               class="shrink-0 rounded-sharp border border-danger-soft px-3 py-1 text-label text-danger transition-colors duration-100 hover:bg-danger-soft"
             >
               {pending().confirm}

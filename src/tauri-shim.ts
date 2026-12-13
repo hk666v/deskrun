@@ -62,39 +62,45 @@ if (import.meta.env.DEV && !window.__TAURI_INTERNALS__) {
       density,
     );
 
+  // Every settings command answers with the settings and nothing else — the
+  // real ones do, and a handler that handed back the whole bootstrap left the
+  // app reading `settings().toggleSidebarKey` off a payload that has no such
+  // field.
+  const currentSettings = () => bootstrap().settings;
+
   const handlers: Record<string, (args: Record<string, unknown>) => unknown> = {
     get_bootstrap_data: bootstrap,
     scan_discovery_candidates: () => fixtureDiscoveryCandidates,
     set_display_mode: (args) => {
       displayMode = args.displayMode as "grid" | "list";
-      return bootstrap();
+      return currentSettings();
     },
     set_accent: (args) => {
       accent = args.accent as typeof accent;
-      return bootstrap();
+      return currentSettings();
     },
     set_density: (args) => {
       density = args.density as typeof density;
-      return bootstrap();
+      return currentSettings();
     },
     set_hotkey: (args) => {
       // A real registration can be refused by the OS; nothing here can be, so
       // whatever was pressed is taken.
       hotkey = String(args.hotkey);
-      return bootstrap();
+      return currentSettings();
     },
-    set_launch_on_startup: bootstrap,
-    set_close_on_launch: bootstrap,
+    set_launch_on_startup: currentSettings,
+    set_close_on_launch: currentSettings,
     set_follow_cursor_monitor: (args) => {
       followCursorMonitor = Boolean(args.follow);
-      return bootstrap();
+      return currentSettings();
     },
     // Recorded but not applied: the real window zooms its webview, and a browser
     // has no equivalent that would not misrepresent the layout. The setting
     // round-trips here so the panel behaves; its effect shows up in `tauri dev`.
     set_ui_scale: (args) => {
       uiScale = Number(args.scale);
-      return bootstrap();
+      return currentSettings();
     },
     // The fixtures' targets are real paths on this machine, but nothing in the
     // browser can tell whether they are there — and a launch failure here is the
@@ -102,7 +108,7 @@ if (import.meta.env.DEV && !window.__TAURI_INTERNALS__) {
     item_target_gone: () => false,
     set_sidebar_collapsed: (args) => {
       sidebarCollapsed = Boolean(args.collapsed);
-      return bootstrap();
+      return currentSettings();
     },
     // The backend keeps the stored value when the new one does not parse, so a
     // bad shortcut falls back to what was already there rather than to nothing.
@@ -111,14 +117,14 @@ if (import.meta.env.DEV && !window.__TAURI_INTERNALS__) {
       if (isUsableShortcut(value)) {
         focusSearchKey = value;
       }
-      return bootstrap();
+      return currentSettings();
     },
     set_toggle_sidebar_key: (args) => {
       const value = String(args.value);
       if (isUsableShortcut(value)) {
         toggleSidebarKey = value;
       }
-      return bootstrap();
+      return currentSettings();
     },
     sync_window_size: () => bootstrap().settings,
     set_config_directory: bootstrap,
@@ -235,6 +241,7 @@ if (import.meta.env.DEV && !window.__TAURI_INTERNALS__) {
       const found = fixtureItems.find((entry) => entry.id === args.itemId);
       return found ? { ...found, isFavorite: Boolean(args.favorite) } : undefined;
     },
+    acknowledge_item: () => undefined,
     reorder_items: () => fixtureItems,
     import_paths: () => fixtureItems,
     import_discovery_candidates: () => fixtureItems,

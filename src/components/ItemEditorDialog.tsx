@@ -6,6 +6,25 @@ import { t } from "../lib/i18n";
 import { ScenarioStepsEditor } from "./ScenarioStepsEditor";
 import { Switch } from "./Switch";
 
+/// What the editor hands back when it is saved. One shape for every mode:
+/// which fields are filled in is what tells the modes apart.
+export interface ItemEditorPayload {
+  name: string;
+  target: string;
+  command?: string;
+  note?: string | null;
+  alias?: string | null;
+  steps?: LaunchStep[];
+  fixedArgs?: string | null;
+  runtimeArgs?: string | null;
+  workingDir?: string | null;
+  keepOpen?: boolean;
+  runAsAdmin?: boolean;
+  groupId: string | null;
+  customIconPath?: string;
+  clearCustomIcon?: boolean;
+}
+
 interface ItemEditorDialogProps {
   open: boolean;
   mode: "create-url" | "create-command" | "create-scenario" | "edit";
@@ -14,22 +33,7 @@ interface ItemEditorDialogProps {
   onBusyChange: (busy: boolean) => void;
   onClose: () => void;
   onDelete?: (item: LaunchItem) => void;
-  onSave: (payload: {
-    name: string;
-    target: string;
-    command?: string;
-    note?: string | null;
-    alias?: string | null;
-    steps?: LaunchStep[];
-    fixedArgs?: string | null;
-    runtimeArgs?: string | null;
-    workingDir?: string | null;
-    keepOpen?: boolean;
-    runAsAdmin?: boolean;
-    groupId: string | null;
-    customIconPath?: string;
-    clearCustomIcon?: boolean;
-  }) => void | Promise<void>;
+  onSave: (payload: ItemEditorPayload) => void | Promise<void>;
 }
 
 export function ItemEditorDialog(props: ItemEditorDialogProps) {

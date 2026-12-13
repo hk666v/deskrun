@@ -40,6 +40,23 @@ export function useGroupDrag(options: GroupDragOptions) {
   let suppressClickUntil = 0;
   let pointerStart: { x: number; y: number } | null = null;
   const rowRefs = new Map<string, HTMLDivElement>();
+  /// The row rectangles measured when the drag became a drag. Measuring every
+  /// row on every pointer move was the expensive half of a drag, and the column
+  /// cannot move under the pointer unless it scrolls — so a scroll or a resize
+  /// during the drag drops the cache and the next move measures again.
+  let rowRects: Map<string, DOMRect> | null = null;
+
+  const measureRows = () => {
+    const rects = new Map<string, DOMRect>();
+    for (const [groupId, element] of rowRefs) {
+      // A group inside a collapsed branch has no row in the document, so a drag
+      // cannot land somewhere the user cannot see.
+      if (element.isConnected) {
+        rects.set(groupId, element.getBoundingClientRect());
+      }
+    }
+    rowRects = rects;
+  };
 
   /// Where a drop at this point would file the group: above the row, below it,
   /// or inside it.
@@ -69,10 +86,12 @@ export function useGroupDrag(options: GroupDragOptions) {
     setDropTarget(null);
     setDragActive(false);
     pointerStart = null;
+    rowRects = null;
   };
 
   const beginDrag = (groupId: string, x: number, y: number) => {
     pointerStart = { x, y };
+    rowRects = null;
     setDragGroupId(groupId);
     setDropTarget(null);
     setDragActive(false);
@@ -80,15 +99,16 @@ export function useGroupDrag(options: GroupDragOptions) {
 
   onMount(() => {
     const resolveDropTarget = (x: number, y: number): GroupDropTarget | null => {
+      if (!rowRects) {
+        measureRows();
+      }
+
       for (const group of options.groups()) {
-        const element = rowRefs.get(group.id);
-        // A group inside a collapsed branch has no row in the document, so a
-        // drag cannot land somewhere the user cannot see.
-        if (!element?.isConnected) {
+        const rect = rowRects?.get(group.id);
+        if (!rect) {
           continue;
         }
 
-        const rect = element.getBoundingClientRect();
         const inside =
           x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
         if (inside) {
@@ -111,6 +131,7 @@ export function useGroupDrag(options: GroupDragOptions) {
       const deltaY = Math.abs(event.clientY - pointerStart.y);
       if (!dragActive() && (deltaX > 4 || deltaY > 4)) {
         setDragActive(true);
+        measureRows();
       }
 
       if (!dragActive()) {
@@ -123,38 +144,64 @@ export function useGroupDrag(options: GroupDragOptions) {
 
     const handleMouseUp = async (event: MouseEvent) => {
       const sourceId = dragGroupId();
-      const target = resolveDropTarget(event.clientX, event.clientY);
-
-      if (dragActive() && sourceId && target && target.groupId !== sourceId) {
-        const owner = options.groups().find((group) => group.id === target.groupId);
-        if (owner) {
-          suppressClickUntil = performance.now() + 250;
-          if (target.placement === "inside") {
-            await options.onMoveGroup(sourceId, owner.id, null);
-            // Dropping into a closed group would file it somewhere invisible.
-            options.setExpanded(owner.id, true);
-          } else {
-            const parentId = owner.parentId ?? null;
-            const siblings = childrenOf(options.groups(), parentId);
-            const index = siblings.findIndex((group) => group.id === owner.id);
-            const beforeId =
-              target.placement === "before"
-                ? owner.id
-                : siblings[index + 1]?.id ?? null;
-            await options.onMoveGroup(sourceId, parentId, beforeId);
-          }
-        }
+      // Every ordinary click in the window ends in a mouseup. Without a drag in
+      // progress there is nothing to resolve and nothing to clear, and measuring
+      // the whole column for each of them was pure cost.
+      if (!sourceId) {
+        return;
       }
 
-      clearDragState();
+      try {
+        if (!dragActive()) {
+          return;
+        }
+
+        const target = resolveDropTarget(event.clientX, event.clientY);
+        if (!target || target.groupId === sourceId) {
+          return;
+        }
+
+        const owner = options.groups().find((group) => group.id === target.groupId);
+        if (!owner) {
+          return;
+        }
+
+        suppressClickUntil = performance.now() + 250;
+        if (target.placement === "inside") {
+          await options.onMoveGroup(sourceId, owner.id, null);
+          // Dropping into a closed group would file it somewhere invisible.
+          options.setExpanded(owner.id, true);
+        } else {
+          const parentId = owner.parentId ?? null;
+          const siblings = childrenOf(options.groups(), parentId);
+          const index = siblings.findIndex((group) => group.id === owner.id);
+          const beforeId =
+            target.placement === "before"
+              ? owner.id
+              : siblings[index + 1]?.id ?? null;
+          await options.onMoveGroup(sourceId, parentId, beforeId);
+        }
+      } finally {
+        // The drag is over whatever the move did — a rejected move must not
+        // leave the row grabbed and the column in its dragging state.
+        clearDragState();
+      }
+    };
+
+    const invalidateRects = () => {
+      rowRects = null;
     };
 
     window.addEventListener("mousemove", handleMouseMove, true);
     window.addEventListener("mouseup", handleMouseUp, true);
+    window.addEventListener("scroll", invalidateRects, { capture: true, passive: true });
+    window.addEventListener("resize", invalidateRects);
 
     onCleanup(() => {
       window.removeEventListener("mousemove", handleMouseMove, true);
       window.removeEventListener("mouseup", handleMouseUp, true);
+      window.removeEventListener("scroll", invalidateRects, true);
+      window.removeEventListener("resize", invalidateRects);
     });
   });
 

@@ -80,6 +80,25 @@ describe("calculateNormalizedSearchScore", () => {
   });
 });
 
+describe("the preference bonus", () => {
+  it("is worked out when the entry is built, not on every match", () => {
+    const plain = buildSearchIndexEntry(item("Editor"));
+    const pinned = buildSearchIndexEntry(item("Editor", { isFavorite: true }));
+
+    expect(plain.preferenceBonus).toBe(0);
+    expect(pinned.preferenceBonus).toBeGreaterThan(0);
+    expect(calculateNormalizedSearchScore(pinned, null, "editor")).toBeGreaterThan(
+      calculateNormalizedSearchScore(plain, null, "editor"),
+    );
+  });
+
+  it("counts a launch, so a used item outranks an identical unused one", () => {
+    const used = buildSearchIndexEntry(item("Editor", { launchCount: 5 }));
+
+    expect(used.preferenceBonus).toBeGreaterThanOrEqual(5);
+  });
+});
+
 describe("rankSearchResults", () => {
   it("leads with the pinned and recently used matches, whatever their score", () => {
     const ranked = rankSearchResults([

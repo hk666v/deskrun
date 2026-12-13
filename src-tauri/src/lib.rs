@@ -103,6 +103,7 @@ fn run_app() -> Result<()> {
             commands::item_target_gone,
             commands::duplicate_item,
             commands::toggle_favorite,
+            commands::acknowledge_item,
             commands::import_paths,
             commands::scan_discovery_candidates,
             commands::import_discovery_candidates,
@@ -132,7 +133,6 @@ fn run_app() -> Result<()> {
 
 /// A `windows_subsystem = "windows"` binary has no console, so an error escaping
 /// `run` would look to the user like "double-clicked and nothing happened".
-#[cfg(target_os = "windows")]
 fn report_startup_failure(error: &anyhow::Error) {
     use windows::core::HSTRING;
     use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
@@ -142,9 +142,4 @@ fn report_startup_failure(error: &anyhow::Error) {
     unsafe {
         MessageBoxW(None, &text, &caption, MB_OK | MB_ICONERROR);
     }
-}
-
-#[cfg(not(target_os = "windows"))]
-fn report_startup_failure(error: &anyhow::Error) {
-    eprintln!("deskrun failed to start: {error:#}");
 }

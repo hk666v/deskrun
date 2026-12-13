@@ -9,7 +9,6 @@ use crate::models::{
     Settings, WindowSizeLimits, MAX_WINDOW_WIDTH, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH,
 };
 
-#[cfg(target_os = "windows")]
 use windows::Win32::{
     Foundation::{POINT, RECT},
     Graphics::Gdi::{
@@ -68,7 +67,11 @@ pub const WINDOW_HIDDEN_EVENT: &str = "deskrun://hidden";
 
 pub fn hide_main_window(app: &AppHandle) -> Result<()> {
     let window = main_window(app)?;
-    persist_window_state(app);
+    remember_current_window_position(app, &window);
+    // The write goes to a blocking thread. Hiding runs on the main thread, and
+    // an fsync there would stall the window that is already on its way out —
+    // and every hotkey and tray callback queued behind it.
+    flush_settings_off_thread(app);
     window.hide()?;
 
     // After the hide, never before: the box is emptied out of sight.
@@ -77,13 +80,18 @@ pub fn hide_main_window(app: &AppHandle) -> Result<()> {
 }
 
 /// Captures the current window position and writes settings to disk. Called on
-/// the paths where the window is going away — hiding, quitting — because the
+/// the paths where the window is going away for good — quitting — because the
 /// position is otherwise only tracked in memory.
 pub fn persist_window_state(app: &AppHandle) {
     if let Ok(window) = main_window(app) {
         remember_current_window_position(app, &window);
     }
     flush_settings_to_disk(app);
+}
+
+fn flush_settings_off_thread(app: &AppHandle) {
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || flush_settings_to_disk(&handle));
 }
 
 fn flush_settings_to_disk(app: &AppHandle) {
@@ -187,7 +195,10 @@ pub fn remember_window_position(app: &AppHandle, x: i32, y: i32) {
     let Some(state) = app.try_state::<SharedState>() else {
         return;
     };
-    let Ok(mut storage) = state.lock() else {
+    // A move event fires many times a second, and the position is read straight
+    // off the window again when it is hidden. A busy lock is therefore skipped
+    // rather than waited on: the main thread must not queue behind an import.
+    let Some(mut storage) = state.try_lock() else {
         return;
     };
     storage.set_window_position(x, y);
@@ -205,57 +216,46 @@ fn apply_window_size_constraints(
     Ok(())
 }
 
+/// The work area a window should be judged against: the monitor its anchor
+/// point names when that monitor still exists, and the one under the pointer
+/// otherwise. Three call sites used to spell this out separately, and each
+/// copy had drifted a little.
+fn monitor_for_anchor(anchor: Option<(i32, i32)>) -> Result<RECT> {
+    Ok(match anchor {
+        Some((x, y)) => monitor_rect_for_point(x, y)?.unwrap_or(current_monitor_rect()?),
+        None => current_monitor_rect()?,
+    })
+}
+
 fn place_window_for_display(
     _app: &AppHandle,
     window: &WebviewWindow,
     settings: Option<&Settings>,
 ) -> Result<()> {
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = _app;
-        let _ = settings;
-        let _ = window;
-        return Ok(());
-    }
+    // A launcher should appear where the user is looking, and on two monitors
+    // that is usually not where it last was. The remembered position is only
+    // consulted when following is switched off.
+    let follow_cursor = settings
+        .map(|value| value.follow_cursor_monitor)
+        .unwrap_or(true);
+    let saved = if follow_cursor {
+        None
+    } else {
+        settings.and_then(saved_window_position)
+    };
 
-    #[cfg(target_os = "windows")]
-    {
-        // A launcher should appear where the user is looking, and on two
-        // monitors that is usually not where it last was. The remembered
-        // position is only consulted when following is switched off.
-        let follow_cursor = settings
-            .map(|value| value.follow_cursor_monitor)
-            .unwrap_or(true);
+    let monitor = monitor_for_anchor(saved)?;
+    let limits = window_size_limits_for_rect(&monitor, window_scale(window));
+    apply_window_size_constraints(window, limits.max_width, limits.max_height)?;
+    clamp_window_size_to_monitor(window, &limits)?;
 
-        let preferred_position = if follow_cursor {
-            None
-        } else {
-            settings.and_then(saved_window_position).and_then(|(x, y)| {
-                monitor_rect_for_point(x, y, false)
-                    .ok()
-                    .flatten()
-                    .map(|rect| (rect, x, y))
-            })
-        };
-
-        // `current_monitor_rect` is the one under the pointer, which is exactly
-        // the anchor this needs.
-        let monitor = preferred_position
-            .map(|(rect, _, _)| rect)
-            .unwrap_or(current_monitor_rect()?);
-        let limits = window_size_limits_for_rect(&monitor, window_scale(window));
-        apply_window_size_constraints(window, limits.max_width, limits.max_height)?;
-        clamp_window_size_to_monitor(window, &limits)?;
-
-        let size = window.outer_size()?;
-        let (x, y) = if let Some((rect, saved_x, saved_y)) = preferred_position {
-            clamp_position_to_rect(&rect, size, saved_x, saved_y)
-        } else {
-            center_position_in_rect(&monitor, size)
-        };
-        window.set_position(Position::Physical(PhysicalPosition::new(x, y)))?;
-        Ok(())
-    }
+    let size = window.outer_size()?;
+    let (x, y) = match saved {
+        Some((saved_x, saved_y)) => clamp_position_to_rect(&monitor, size, saved_x, saved_y),
+        None => center_position_in_rect(&monitor, size),
+    };
+    window.set_position(Position::Physical(PhysicalPosition::new(x, y)))?;
+    Ok(())
 }
 
 fn keep_window_visible(
@@ -263,40 +263,23 @@ fn keep_window_visible(
     window: &WebviewWindow,
     settings: Option<&Settings>,
 ) -> Result<()> {
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = _app;
-        let _ = settings;
-        let _ = window;
-        return Ok(());
-    }
+    let anchor = window
+        .outer_position()
+        .ok()
+        .map(|position| (position.x, position.y))
+        .or_else(|| settings.and_then(saved_window_position));
+    let monitor = monitor_for_anchor(anchor)?;
+    let limits = window_size_limits_for_rect(&monitor, window_scale(window));
+    apply_window_size_constraints(window, limits.max_width, limits.max_height)?;
+    clamp_window_size_to_monitor(window, &limits)?;
 
-    #[cfg(target_os = "windows")]
-    {
-        let current_position = window
-            .outer_position()
-            .ok()
-            .map(|position| (position.x, position.y));
-        let saved_position = settings.and_then(saved_window_position);
-        let anchor = current_position.or(saved_position);
-        let monitor = if let Some((x, y)) = anchor {
-            monitor_rect_for_point(x, y, false)?.unwrap_or(current_monitor_rect()?)
-        } else {
-            current_monitor_rect()?
-        };
-        let limits = window_size_limits_for_rect(&monitor, window_scale(window));
-        apply_window_size_constraints(window, limits.max_width, limits.max_height)?;
-        clamp_window_size_to_monitor(window, &limits)?;
-
-        let size = window.outer_size()?;
-        let (x, y) = if let Some((anchor_x, anchor_y)) = anchor {
-            clamp_position_to_rect(&monitor, size, anchor_x, anchor_y)
-        } else {
-            center_position_in_rect(&monitor, size)
-        };
-        window.set_position(Position::Physical(PhysicalPosition::new(x, y)))?;
-        Ok(())
-    }
+    let size = window.outer_size()?;
+    let (x, y) = match anchor {
+        Some((anchor_x, anchor_y)) => clamp_position_to_rect(&monitor, size, anchor_x, anchor_y),
+        None => center_position_in_rect(&monitor, size),
+    };
+    window.set_position(Position::Physical(PhysicalPosition::new(x, y)))?;
+    Ok(())
 }
 
 fn current_settings(app: &AppHandle) -> Option<Settings> {
@@ -324,40 +307,18 @@ fn saved_window_position(settings: &Settings) -> Option<(i32, i32)> {
 /// no range at all, so dragging the window edge appeared to do nothing.
 fn active_window_size_limits(app: &AppHandle, window: &WebviewWindow) -> Result<WindowSizeLimits> {
     let scale = window_scale(window);
+    let settings = current_settings(app);
+    let anchor = window
+        .outer_position()
+        .ok()
+        .map(|position| (position.x, position.y))
+        .or_else(|| settings.as_ref().and_then(saved_window_position));
+    let monitor = monitor_for_anchor(anchor)?;
 
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = app;
-        let _ = window;
-        Ok(WindowSizeLimits {
-            min_width: MIN_WINDOW_WIDTH,
-            min_height: MIN_WINDOW_HEIGHT,
-            max_width: MAX_WINDOW_WIDTH,
-            max_height: (2160.0 / scale).round() as u32,
-        })
-    }
-
-    #[cfg(target_os = "windows")]
-    {
-        let settings = current_settings(app);
-        let current_position = window
-            .outer_position()
-            .ok()
-            .map(|position| (position.x, position.y));
-        let saved_position = settings.as_ref().and_then(saved_window_position);
-        let anchor = current_position.or(saved_position);
-        let monitor = if let Some((x, y)) = anchor {
-            monitor_rect_for_point(x, y, false)?.unwrap_or(current_monitor_rect()?)
-        } else {
-            current_monitor_rect()?
-        };
-
-        Ok(window_size_limits_for_rect(&monitor, scale))
-    }
+    Ok(window_size_limits_for_rect(&monitor, scale))
 }
 
 /// `monitor` is a work area in physical pixels; the result is in logical pixels.
-#[cfg(target_os = "windows")]
 fn window_size_limits_for_rect(monitor: &RECT, scale: f64) -> WindowSizeLimits {
     let to_logical = |physical: i32| ((physical as f64 / scale).round() as u32).max(1);
 
@@ -392,14 +353,12 @@ fn clamp_window_size_to_monitor(window: &WebviewWindow, limits: &WindowSizeLimit
     Ok(())
 }
 
-#[cfg(target_os = "windows")]
 fn center_position_in_rect(monitor: &RECT, size: tauri::PhysicalSize<u32>) -> (i32, i32) {
     let x = monitor.left + ((monitor.right - monitor.left) - size.width as i32) / 2;
     let y = monitor.top + ((monitor.bottom - monitor.top) - size.height as i32) / 2;
     (x, y)
 }
 
-#[cfg(target_os = "windows")]
 fn clamp_position_to_rect(
     monitor: &RECT,
     size: tauri::PhysicalSize<u32>,
@@ -411,7 +370,6 @@ fn clamp_position_to_rect(
     (x.clamp(monitor.left, max_x), y.clamp(monitor.top, max_y))
 }
 
-#[cfg(target_os = "windows")]
 fn current_monitor_rect() -> Result<RECT> {
     let mut point = POINT::default();
     unsafe { GetCursorPos(&mut point)? };
@@ -424,15 +382,11 @@ fn current_monitor_rect() -> Result<RECT> {
     monitor_rect(monitor)
 }
 
-#[cfg(target_os = "windows")]
-fn monitor_rect_for_point(x: i32, y: i32, nearest: bool) -> Result<Option<RECT>> {
-    let flag = if nearest {
-        MONITOR_DEFAULTTONEAREST
-    } else {
-        MONITOR_DEFAULTTONULL
-    };
+fn monitor_rect_for_point(x: i32, y: i32) -> Result<Option<RECT>> {
+    // Null rather than nearest: a point that is on no monitor at all — a
+    // screen that has been unplugged — must not silently pick a neighbour.
     let point = POINT { x, y };
-    let monitor = unsafe { MonitorFromPoint(point, flag) };
+    let monitor = unsafe { MonitorFromPoint(point, MONITOR_DEFAULTTONULL) };
     if monitor.0.is_null() {
         return Ok(None);
     }
@@ -440,7 +394,6 @@ fn monitor_rect_for_point(x: i32, y: i32, nearest: bool) -> Result<Option<RECT>>
     Ok(Some(monitor_rect(monitor)?))
 }
 
-#[cfg(target_os = "windows")]
 fn monitor_rect(monitor: windows::Win32::Graphics::Gdi::HMONITOR) -> Result<RECT> {
     let mut monitor_info = MONITORINFO {
         cbSize: std::mem::size_of::<MONITORINFO>() as u32,
@@ -454,7 +407,7 @@ fn monitor_rect(monitor: windows::Win32::Graphics::Gdi::HMONITOR) -> Result<RECT
     Ok(monitor_info.rcWork)
 }
 
-#[cfg(all(test, target_os = "windows"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use tauri::PhysicalSize;

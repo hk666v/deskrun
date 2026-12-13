@@ -103,11 +103,18 @@ fn launch_scenario(app: &AppHandle, item: &LaunchItem, elevate: bool) -> Result<
 
 fn launch_executable(target: &str) -> Result<()> {
     let trimmed = target.trim();
-    if !Path::new(trimmed).exists() {
+    let path = Path::new(trimmed);
+    // A bare name is resolved against PATH and the process's current
+    // directory, which is not where the user pointed: the item said `git`
+    // and whichever git the launcher happened to find is what ran.
+    if !path.is_absolute() {
+        return Err(anyhow!("executable path must be absolute: {trimmed}"));
+    }
+    if !path.exists() {
         return Err(anyhow!("executable not found: {trimmed}"));
     }
 
-    Command::new(trimmed)
+    Command::new(path)
         .spawn()
         .map(|_| ())
         .map_err(|error| anyhow!("failed to launch executable {trimmed}: {error}"))
@@ -182,7 +189,6 @@ fn launch_command(
 
 /// Launches through the shell's `runas` verb, which is what raises the UAC
 /// prompt. There is no other way to elevate a process that already exists.
-#[cfg(target_os = "windows")]
 fn elevate_target(target: &str, params: Option<&str>, working_dir: Option<&str>) -> Result<()> {
     use windows::core::{HSTRING, PCWSTR};
     use windows::Win32::UI::Shell::ShellExecuteW;
@@ -220,16 +226,8 @@ fn elevate_target(target: &str, params: Option<&str>, working_dir: Option<&str>)
     Ok(())
 }
 
-#[cfg(not(target_os = "windows"))]
-fn elevate_target(_target: &str, _params: Option<&str>, _working_dir: Option<&str>) -> Result<()> {
-    Err(anyhow!(
-        "running as administrator is only supported on Windows"
-    ))
-}
-
 /// `ShellExecuteW` reports failure as a small integer rather than setting a last
 /// error, so the useful ones have to be translated by hand.
-#[cfg(target_os = "windows")]
 fn describe_shell_error(code: isize, target: &str) -> String {
     let reason = match code {
         2 => "the file was not found",
@@ -247,15 +245,9 @@ fn describe_shell_error(code: isize, target: &str) -> String {
 /// `CommandLineToArgvW` ones std applies when it quotes an argument for you.
 /// Passing the line through verbatim is what cmd actually expects; going through
 /// `args()` mangled anything containing quotes or a trailing backslash.
-#[cfg(target_os = "windows")]
 fn append_command_line(process: &mut Command, line: &str) {
     use std::os::windows::process::CommandExt;
     process.raw_arg(line);
-}
-
-#[cfg(not(target_os = "windows"))]
-fn append_command_line(process: &mut Command, line: &str) {
-    process.arg(line);
 }
 
 fn compose_command(
@@ -345,7 +337,6 @@ mod tests {
         assert!(!is_probable_url("https:/missing-a-slash"));
     }
 
-    #[cfg(target_os = "windows")]
     #[test]
     fn shell_error_codes_become_readable_messages() {
         // 5 is what the user gets for declining the UAC prompt, which is the one

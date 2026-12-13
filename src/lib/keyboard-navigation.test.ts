@@ -77,6 +77,33 @@ describe("decideKeyAction", () => {
     expect(decideKeyAction(key({ key: "Escape" }), nav())).toEqual({ type: "hide" });
   });
 
+  it("answers the confirm bar from the keyboard and stands down behind it", () => {
+    expect(decideKeyAction(key({ key: "Escape" }), nav({ overlay: "confirm" }))).toEqual({
+      type: "close-confirm",
+    });
+    expect(
+      decideKeyAction(
+        key({ key: "Enter", focus: "search" }),
+        nav({ overlay: "confirm", hasConfirmation: true }),
+      ),
+    ).toEqual({ type: "confirm-pending" });
+    // A focused button in the bar still activates natively.
+    expect(
+      decideKeyAction(key({ key: "Enter", focus: "button" }), nav({ overlay: "confirm" })),
+    ).toEqual({ type: "ignore" });
+    // Nothing behind the bar runs until it has been answered — not a launch,
+    // not the arrow walk, not the window's own keys.
+    expect(
+      decideKeyAction(key({ key: "ArrowDown" }), nav({ overlay: "confirm" })),
+    ).toEqual({ type: "ignore" });
+    expect(
+      decideKeyAction(
+        key({ key: "o", ctrlKey: true }),
+        nav({ overlay: "confirm", matchesToggleSidebar: true }),
+      ),
+    ).toEqual({ type: "ignore" });
+  });
+
   it("turns Enter in the search box into the results pane or a launch", () => {
     expect(
       decideKeyAction(

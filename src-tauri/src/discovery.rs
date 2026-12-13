@@ -13,12 +13,21 @@ use winreg::{
 };
 
 use crate::{
-    models::{DiscoveryCandidate, DiscoveryScanOptions, LaunchItemKind},
+    models::{kind_for_extension, DiscoveryCandidate, DiscoveryScanOptions, LaunchItemKind},
     storage::item_target_key,
 };
 
 /// Ceiling on how many files a single `InstallLocation` walk will look at.
 const MAX_INSTALL_TREE_ENTRIES: usize = 2_000;
+
+/// The same ceiling for a Start Menu or Desktop walk, which had none: a
+/// redirected desktop with tens of thousands of files turned one scan into a
+/// long stall with nothing to show for it.
+const MAX_KNOWN_DIRECTORY_ENTRIES: usize = 5_000;
+
+/// How deep a Start Menu or Desktop walk goes. The folders are a handful of
+/// levels deep at most; anything deeper is a backup somebody parked there.
+const MAX_KNOWN_DIRECTORY_DEPTH: usize = 6;
 
 /// How a registry entry's target was arrived at.
 ///
@@ -136,13 +145,20 @@ fn scan_known_directory(
     }
 
     let mut candidates = Vec::new();
+    let mut examined = 0usize;
     for entry in WalkDir::new(root)
+        .max_depth(MAX_KNOWN_DIRECTORY_DEPTH)
         .into_iter()
         .filter_map(std::result::Result::ok)
         .filter(|entry| entry.file_type().is_file())
     {
+        examined += 1;
+        if examined > MAX_KNOWN_DIRECTORY_ENTRIES {
+            break;
+        }
+
         let path = entry.path();
-        let Some(kind) = kind_for_discovery_path(path) else {
+        let Some(kind) = kind_for_extension(path) else {
             continue;
         };
 
@@ -218,7 +234,7 @@ fn scan_registry(existing_targets: &HashSet<String>) -> Result<Vec<DiscoveryCand
                 continue;
             }
 
-            let kind = kind_for_discovery_path(&target).unwrap_or(LaunchItemKind::Exe);
+            let kind = kind_for_extension(&target).unwrap_or(LaunchItemKind::Exe);
             candidates.push(build_candidate(
                 name,
                 kind,
@@ -241,7 +257,7 @@ fn resolve_registry_target(
     display_name: &str,
 ) -> Result<Option<(PathBuf, RegistryTargetMatch)>> {
     if let Some(path) = display_icon.and_then(parse_display_icon_path) {
-        if path.exists() && kind_for_discovery_path(&path).is_some() {
+        if path.exists() && kind_for_extension(&path).is_some() {
             return Ok(Some((path, RegistryTargetMatch::Declared)));
         }
     }
@@ -276,7 +292,7 @@ fn resolve_registry_target(
         }
 
         let path = entry.path();
-        if kind_for_discovery_path(path) != Some(LaunchItemKind::Exe) {
+        if kind_for_extension(path) != Some(LaunchItemKind::Exe) {
             continue;
         }
 
@@ -361,18 +377,6 @@ fn confidence_rank(confidence: &str) -> u8 {
         "medium" => 2,
         "low" => 1,
         _ => 0,
-    }
-}
-
-fn kind_for_discovery_path(path: &Path) -> Option<LaunchItemKind> {
-    match path
-        .extension()
-        .map(|extension| extension.to_string_lossy().to_ascii_lowercase())
-        .as_deref()
-    {
-        Some("exe") => Some(LaunchItemKind::Exe),
-        Some("lnk") => Some(LaunchItemKind::Link),
-        _ => None,
     }
 }
 

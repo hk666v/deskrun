@@ -5,13 +5,13 @@ import {
   moveSelection as nextSelectionId,
   type CaretFacts,
   type FocusKind,
+  type OverlayKind,
 } from "../lib/keyboard-navigation";
 import { matchesShortcut } from "../lib/shortcuts";
 import { DISCOVERY_VIEW_ID, stepView } from "../lib/views";
 import type { LaunchItem, Settings } from "../types";
 
 type Pane = "groups" | "results";
-type OverlayKind = "context-menu" | "editor" | "settings" | null;
 
 /// Reduces the event target to the distinctions the keyboard decision needs.
 function focusKindFor(
@@ -69,7 +69,7 @@ interface KeyboardNavigationOptions {
   searchInput: Accessor<HTMLInputElement | undefined>;
   pane: Accessor<Pane>;
   setPane: Setter<Pane>;
-  overlay: Accessor<OverlayKind>;
+  overlay: Accessor<OverlayKind | null>;
   settings: Accessor<Settings>;
   hasConfirmation: Accessor<boolean>;
   viewSteps: Accessor<Array<string | null>>;
@@ -83,6 +83,8 @@ interface KeyboardNavigationOptions {
   onCloseContextMenu: () => void;
   onCloseEditor: () => void;
   onCloseSettings: () => void;
+  onCloseConfirm: () => void;
+  onConfirmPending: () => Promise<void>;
   onHide: () => Promise<void>;
   onFocusSearch: () => void;
   onConfirm: () => Promise<void>;
@@ -214,6 +216,14 @@ export function useKeyboardNavigation(options: KeyboardNavigationOptions) {
       case "close-settings":
         event.preventDefault();
         options.onCloseSettings();
+        return;
+      case "close-confirm":
+        event.preventDefault();
+        options.onCloseConfirm();
+        return;
+      case "confirm-pending":
+        event.preventDefault();
+        await options.onConfirmPending();
         return;
       case "set-pane":
         event.preventDefault();

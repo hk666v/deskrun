@@ -14,6 +14,12 @@ export interface SearchIndexEntry {
   pinyinInitialsAlias: string;
   pinyinFullCombined: string;
   pinyinInitialsCombined: string;
+  /**
+   * What pinned, recent and frequent add to a match. Worked out when the
+   * entry is built: it used to be recomputed for every match on every
+   * keystroke, `new Date` and `Date.now()` included.
+   */
+  preferenceBonus: number;
 }
 
 const SEARCH_NOISE = /[\s`~!@#$%^&*()+=\[\]{}|\\:;"'<>,.?/\-]+/g;
@@ -39,6 +45,7 @@ export function buildSearchIndexEntry(item: LaunchItem): SearchIndexEntry {
     pinyinInitialsAlias: alias ? toInitialPinyin(alias) : "",
     pinyinFullCombined: toFullPinyin(joined),
     pinyinInitialsCombined: toInitialPinyin(joined),
+    preferenceBonus: preferenceBonus(item),
   };
 }
 
@@ -103,7 +110,9 @@ export function calculateSearchScore(
 /// whole list. Normalizing per item was the expensive half of a keystroke.
 export function calculateNormalizedSearchScore(
   entry: SearchIndexEntry,
-  item: LaunchItem | null,
+  // Kept for the callers that still pass the live item; the bonus now comes
+  // from the entry, which is what makes a keystroke cheap.
+  _item: LaunchItem | null,
   normalizedQuery: string,
 ) {
   if (!normalizedQuery) {
@@ -125,11 +134,11 @@ export function calculateNormalizedSearchScore(
   score = Math.max(score, matchTier(entry.pinyinInitialsCombined, normalizedQuery, 500, 470, 430));
   score = Math.max(score, matchTier(entry.normalizedCombined, normalizedQuery, 380, 340, 300));
 
-  if (score === 0 || !item) {
+  if (score === 0) {
     return score;
   }
 
-  return score + preferenceBonus(item);
+  return score + entry.preferenceBonus;
 }
 
 function toFullPinyin(value: string) {

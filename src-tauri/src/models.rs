@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -22,6 +24,22 @@ pub enum StepKind {
     Command,
 }
 
+/// The kind a path names by its extension: an executable or a shortcut.
+/// The discovery scan and the drag-and-drop import both ask this, and each
+/// used to answer it with its own copy of the same match.
+pub fn kind_for_extension(path: &Path) -> Option<LaunchItemKind> {
+    match path
+        .extension()?
+        .to_string_lossy()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "exe" => Some(LaunchItemKind::Exe),
+        "lnk" => Some(LaunchItemKind::Link),
+        _ => None,
+    }
+}
+
 /// One step of a scenario. A step is not a library item, so it carries only the
 /// two fields a launch needs.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -31,9 +49,10 @@ pub struct LaunchStep {
     pub target: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum IconSource {
+    #[default]
     Auto,
     Custom,
 }
@@ -73,10 +92,18 @@ pub struct LaunchItem {
     #[serde(default)]
     pub last_launched_at: Option<String>,
     pub group_id: Option<String>,
+    /// Defaulted so a config written before icons were tracked still loads: an
+    /// item without these four fields used to fail the whole document, which
+    /// `read_json` then quarantined — an empty library and no word about why.
+    /// `normalize` fills the timestamps back in.
+    #[serde(default)]
     pub icon_source: IconSource,
     pub icon_path: Option<String>,
+    #[serde(default)]
     pub sort_order: i32,
+    #[serde(default)]
     pub created_at: String,
+    #[serde(default)]
     pub updated_at: String,
 }
 
@@ -261,6 +288,9 @@ pub struct BootstrapData {
     /// A non-fatal problem from startup for the UI to surface, such as the global
     /// hotkey being unavailable. The app runs; the user just needs to know.
     pub startup_warning: Option<String>,
+    /// Imported items that run a command or ask for elevation and have not been
+    /// launched once yet; the UI confirms before the first launch of each.
+    pub untrusted_item_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -345,6 +375,12 @@ pub struct DiscoveryCandidateImport {
 pub struct PersistedItems {
     pub items: Vec<LaunchItem>,
     pub groups: Vec<Group>,
+    /// Items that arrived with an imported config and have not been launched
+    /// once yet. A config is a file somebody else can hand over, so anything in
+    /// it that runs a command or asks for elevation is confirmed before its
+    /// first launch rather than trusted on sight.
+    #[serde(default)]
+    pub untrusted_item_ids: Vec<String>,
 }
 
 #[cfg(test)]

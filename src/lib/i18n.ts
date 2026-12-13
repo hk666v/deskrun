@@ -49,6 +49,17 @@ export const en = {
   "app.consequencesJoin": ", and ",
   "app.groupRemoved": "Group removed",
   "app.moveGroupError": "Could not move the group",
+  "app.reorderError": "Could not reorder those items",
+  "app.reorderSection": "Items can only be reordered inside their own section",
+  "app.appsFilter": "Apps",
+  "app.importedUntrustedNotice":
+    "This config contains {count} item(s) that run commands or ask for administrator rights. DeskRun asks before the first launch of each.",
+  "app.untrustedCommandConfirm":
+    "“{name}” came from an imported config and will run a command. Launch it?",
+  "app.untrustedAdminConfirm":
+    "“{name}” came from an imported config and will ask for administrator rights. Launch it?",
+  "app.launchAnyway": "Launch anyway",
+  "app.acknowledgeError": "Could not confirm that item",
   "app.importFilesError": "Could not import those files",
   "app.hotkeyTitle": "Shows or hides the launcher",
   "app.showGroups": "Show groups",
@@ -357,6 +368,15 @@ const zh: Record<I18nKey, string> = {
   "app.consequencesJoin": "，且",
   "app.groupRemoved": "已删除分组",
   "app.moveGroupError": "无法移动分组",
+  "app.reorderError": "无法调整这些项目的顺序",
+  "app.reorderSection": "只能在同一分组内调整顺序",
+  "app.appsFilter": "应用",
+  "app.importedUntrustedNotice":
+    "该配置包含 {count} 个会执行命令或请求管理员权限的项目，DeskRun 会在首次启动它们之前先询问。",
+  "app.untrustedCommandConfirm": "“{name}”来自导入的配置，将执行一条命令。是否启动？",
+  "app.untrustedAdminConfirm": "“{name}”来自导入的配置，将请求管理员权限。是否启动？",
+  "app.launchAnyway": "仍然启动",
+  "app.acknowledgeError": "无法确认该项目",
   "app.importFilesError": "无法导入这些文件",
   "app.hotkeyTitle": "显示或隐藏启动器",
   "app.showGroups": "显示分组",

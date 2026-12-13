@@ -4,6 +4,7 @@ import {
   descendantIds,
   flattenGroups,
   groupPathLabel,
+  groupPathLabels,
   subtreeIds,
   subtreeSums,
 } from "./group-tree";
@@ -101,6 +102,26 @@ describe("groupPathLabel", () => {
   it("stops rather than looping when the data points at itself", () => {
     const looped: Group[] = [group("x", "y"), group("y", "x")];
     expect(groupPathLabel(looped, "x")).toBe("y / x");
+  });
+});
+
+describe("groupPathLabels", () => {
+  it("answers for every group what groupPathLabel answers for one", () => {
+    const labels = groupPathLabels(tree);
+
+    for (const entry of tree) {
+      expect(labels.get(entry.id)).toBe(groupPathLabel(tree, entry.id));
+    }
+    expect(labels.get("a1x")).toBe("a / a1 / a1x");
+    expect(labels.get("b")).toBe("b");
+  });
+
+  it("stops rather than looping when the data points at itself", () => {
+    const looped: Group[] = [group("x", "y"), group("y", "x")];
+    const labels = groupPathLabels(looped);
+
+    expect(labels.get("x")).toBe("y / x");
+    expect(labels.size).toBe(2);
   });
 });
 
