@@ -6,6 +6,7 @@ use tauri_plugin_opener::OpenerExt;
 
 use crate::{
     app_state::SharedState,
+    builtin_tools::{self, BuiltinTool},
     discovery, hotkey, icons, launcher,
     models::{
         normalized_ui_scale, BootstrapData, CreateItemPayload, DiscoveryCandidate,
@@ -84,6 +85,21 @@ pub async fn delete_item(state: State<'_, SharedState>, item_id: String) -> Resu
         storage
             .delete_item(&item_id)
             .map_err(|error| error.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn apply_bulk_action(
+    state: State<'_, SharedState>,
+    payload: crate::models::BulkUpdatePayload,
+) -> Result<Vec<LaunchItem>, String> {
+    let shared = state.inner().clone();
+    blocking(move || {
+        let mut storage = shared.lock()?;
+        storage
+            .apply_bulk(payload)
+            .map_err(|error| format!("{error:#}"))
     })
     .await
 }
@@ -246,14 +262,16 @@ pub async fn import_discovery_candidates(
     .await
 }
 
+/// `runtime_args` is what the prompt collected when the item asks for one.
 #[tauri::command]
 pub async fn launch_item(
     app: AppHandle,
     state: State<'_, SharedState>,
     item_id: String,
+    runtime_args: Option<String>,
 ) -> Result<LaunchItem, String> {
     let shared = state.inner().clone();
-    blocking(move || run_item(&app, &shared, &item_id, false)).await
+    blocking(move || run_item(&app, &shared, &item_id, false, runtime_args.as_deref())).await
 }
 
 /// Launches an item elevated for this one run, whatever the item's own setting
@@ -263,9 +281,41 @@ pub async fn launch_item_as_admin(
     app: AppHandle,
     state: State<'_, SharedState>,
     item_id: String,
+    runtime_args: Option<String>,
 ) -> Result<LaunchItem, String> {
     let shared = state.inner().clone();
-    blocking(move || run_item(&app, &shared, &item_id, true)).await
+    blocking(move || run_item(&app, &shared, &item_id, true, runtime_args.as_deref())).await
+}
+
+/// The Windows tools the launcher can open without the user adding anything.
+#[tauri::command]
+pub async fn list_builtin_tools() -> Result<Vec<BuiltinTool>, String> {
+    Ok(builtin_tools::TOOLS.to_vec())
+}
+
+/// Opens one of the built-in tools. An unknown id is refused rather than
+/// handed to the shell.
+#[tauri::command]
+pub async fn launch_builtin_tool(
+    app: AppHandle,
+    state: State<'_, SharedState>,
+    tool_id: String,
+) -> Result<(), String> {
+    let tool =
+        builtin_tools::find(&tool_id).ok_or_else(|| format!("unknown built-in tool: {tool_id}"))?;
+
+    // A declined UAC prompt comes back as an error, so the window must stay put
+    // to show it rather than hiding as if the tool had opened.
+    launcher::launch_builtin(tool).map_err(|error| format!("{error:#}"))?;
+
+    let close_on_launch = {
+        let storage = state.lock()?;
+        storage.settings().close_on_launch
+    };
+    if close_on_launch {
+        let _ = hotkey::hide_main_window(&app);
+    }
+    Ok(())
 }
 
 /// Whether an item's target is gone from disk. Asked after a launch has already
@@ -293,6 +343,7 @@ fn run_item(
     state: &SharedState,
     item_id: &str,
     force_admin: bool,
+    answer: Option<&str>,
 ) -> Result<LaunchItem, String> {
     let (item, close_on_launch) = {
         let storage = state.lock()?;
@@ -304,7 +355,7 @@ fn run_item(
 
     // A declined UAC prompt comes back as an error, so the window must stay put
     // to show it rather than hiding as if the item had launched.
-    launcher::launch(app, &item, force_admin).map_err(|error| format!("{error:#}"))?;
+    launcher::launch(app, &item, force_admin, answer).map_err(|error| format!("{error:#}"))?;
 
     let updated = {
         let mut storage = state.lock()?;
@@ -484,39 +535,32 @@ pub async fn set_accent(state: State<'_, SharedState>, accent: String) -> Result
     update_settings(state, move |storage| storage.set_accent(accent)).await
 }
 
+/// Stores the chosen theme. The backdrop is not applied here: the theme on
+/// screen can be a different one — it follows the system when it is told to —
+/// and the interface calls `apply_window_backdrop` with whatever it is showing.
 #[tauri::command]
-pub async fn set_theme(
-    app: AppHandle,
-    state: State<'_, SharedState>,
-    theme: String,
-) -> Result<Settings, String> {
-    let shared = state.inner().clone();
-    let settings = blocking(move || {
-        let mut storage = shared.lock()?;
-        storage
-            .set_theme(theme)
-            .map_err(|error| format!("{error:#}"))?;
-        Ok::<Settings, String>(storage.settings().clone())
-    })
-    .await?;
-
-    // The backdrop is the OS's half of the Fluent theme, and it is a window
-    // call rather than a storage write, so it happens outside the lock.
-    theme::apply_backdrop(&app, &settings.theme);
-    Ok(settings)
+pub async fn set_theme(state: State<'_, SharedState>, theme: String) -> Result<Settings, String> {
+    update_settings(state, move |storage| storage.set_theme(theme)).await
 }
 
-/// Whether the OS is painting a backdrop behind the window right now. The
-/// interface asks this to choose between translucent surfaces and the opaque
-/// fallback, because applying an effect reports no failure of its own.
 #[tauri::command]
-pub async fn window_backdrop_active(state: State<'_, SharedState>) -> Result<bool, String> {
-    let shared = state.inner().clone();
-    blocking(move || {
-        let storage = shared.lock()?;
-        Ok(theme::backdrop_active(&storage.settings().theme))
+pub async fn set_follow_system_theme(
+    state: State<'_, SharedState>,
+    follow: bool,
+) -> Result<Settings, String> {
+    update_settings(state, move |storage| {
+        storage.set_follow_system_theme(follow)
     })
     .await
+}
+
+/// Paints the backdrop the theme on screen asks for, or clears the one a
+/// previous theme left, and answers whether one is now in place. Applying an
+/// effect reports no failure of its own, so the answer comes from what this
+/// machine supports.
+#[tauri::command]
+pub async fn apply_window_backdrop(app: AppHandle, theme: String) -> Result<bool, String> {
+    Ok(theme::apply_backdrop(&app, &theme))
 }
 
 #[tauri::command]

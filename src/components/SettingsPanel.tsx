@@ -22,6 +22,7 @@ interface SettingsPanelProps {
   onSetAccent: (value: Settings["accent"]) => void;
   onSetDensity: (value: Settings["density"]) => void;
   onSetTheme: (value: Settings["theme"]) => void;
+  onToggleFollowSystemTheme: (value: boolean) => void;
   onSetUiScale: (value: number) => void;
   onChooseConfigDirectory: () => void;
   onOpenConfigDirectory: () => void;
@@ -234,6 +235,22 @@ export function SettingsPanel(props: SettingsPanelProps) {
                     )}
                   </For>
                 </div>
+              </div>
+
+              <div class={`flex items-center justify-between gap-3 ${ROW}`}>
+                <span class="min-w-0">
+                  <span class="block text-label text-fg-muted">
+                    {t("settings.followSystem")}
+                  </span>
+                  <span class="mt-0.5 block text-meta text-fg-subtle">
+                    {t("settings.followSystemHint")}
+                  </span>
+                </span>
+                <Switch
+                  checked={props.settings.followSystemTheme}
+                  onChange={props.onToggleFollowSystemTheme}
+                  label={t("settings.followSystem")}
+                />
               </div>
 
               <div class={`flex items-center justify-between gap-3 ${ROW}`}>

@@ -131,3 +131,25 @@ describe("rankSearchResults", () => {
     expect(new Set(ranked.map((entry) => entry.item.id)).size).toBe(ranked.length);
   });
 });
+
+describe("tags", () => {
+  it("matches a tag the name does not contain", () => {
+    const entry = buildSearchIndexEntry(item("Tool", { tags: ["recon"] }));
+    expect(calculateNormalizedSearchScore(entry, null, "recon")).toBeGreaterThan(0);
+  });
+
+  it("ranks a tag match below a name match", () => {
+    const byTag = calculateNormalizedSearchScore(
+      buildSearchIndexEntry(item("Tool", { tags: ["recon"] })),
+      null,
+      "recon",
+    );
+    const byName = calculateNormalizedSearchScore(
+      buildSearchIndexEntry(item("Recon")),
+      null,
+      "recon",
+    );
+
+    expect(byName).toBeGreaterThan(byTag);
+  });
+});

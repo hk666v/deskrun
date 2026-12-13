@@ -8,7 +8,7 @@ import {
   type OverlayKind,
 } from "../lib/keyboard-navigation";
 import { matchesBinding, matchesShortcut } from "../lib/shortcuts";
-import { DISCOVERY_VIEW_ID, stepView } from "../lib/views";
+import { isPanelView, stepView } from "../lib/views";
 import type { LaunchItem, Settings } from "../types";
 
 type Pane = "groups" | "results";
@@ -85,6 +85,9 @@ interface KeyboardNavigationOptions {
   onCloseSettings: () => void;
   onCloseConfirm: () => void;
   onConfirmPending: () => Promise<void>;
+  onClosePrompt: () => void;
+  hasSelection: Accessor<boolean>;
+  onClearSelection: () => void;
   onHide: () => Promise<void>;
   onFocusSearch: () => void;
   onConfirm: () => Promise<void>;
@@ -98,9 +101,9 @@ interface KeyboardNavigationOptions {
 /// decision itself is tested without a browser.
 export function useKeyboardNavigation(options: KeyboardNavigationOptions) {
   const moveSelection = (delta: number) => {
-    // The discovery view draws its own panel, so there is no item to select and
+    // A panel view draws its own panel, so there is no item to select and
     // nothing on screen for a moved selection to highlight.
-    if (options.currentGroupId() === DISCOVERY_VIEW_ID) {
+    if (isPanelView(options.currentGroupId())) {
       return;
     }
 
@@ -200,6 +203,7 @@ export function useKeyboardNavigation(options: KeyboardNavigationOptions) {
           event,
           options.settings().selectPreviousKey,
         ),
+        hasSelection: options.hasSelection(),
       },
     );
 
@@ -229,6 +233,14 @@ export function useKeyboardNavigation(options: KeyboardNavigationOptions) {
       case "confirm-pending":
         event.preventDefault();
         await options.onConfirmPending();
+        return;
+      case "close-prompt":
+        event.preventDefault();
+        options.onClosePrompt();
+        return;
+      case "clear-selection":
+        event.preventDefault();
+        options.onClearSelection();
         return;
       case "set-pane":
         event.preventDefault();

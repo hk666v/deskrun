@@ -1,6 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   BootstrapData,
+  BulkActionPayload,
+  BuiltinTool,
   CreateItemPayload,
   DiscoveryCandidate,
   DiscoveryScanOptions,
@@ -30,6 +32,12 @@ export function reorderItems(itemIds: string[]) {
   return invoke<LaunchItem[]>("reorder_items", { itemIds });
 }
 
+/// One change applied to many items in a single write; answers with the whole
+/// library, because a move renumbers the groups it touched.
+export function applyBulkAction(payload: BulkActionPayload) {
+  return invoke<LaunchItem[]>("apply_bulk_action", { payload });
+}
+
 export function createGroup(name: string, parentId: string | null = null) {
   return invoke<Group>("create_group", { name, parentId });
 }
@@ -52,14 +60,29 @@ export function moveGroup(
   return invoke<Group[]>("move_group", { groupId, parentId, beforeId });
 }
 
-export function launchItem(itemId: string) {
-  return invoke<LaunchItem>("launch_item", { itemId });
+/// `runtimeArgs` is what the prompt collected when the item asks for one.
+export function launchItem(itemId: string, runtimeArgs?: string) {
+  return invoke<LaunchItem>("launch_item", { itemId, runtimeArgs: runtimeArgs ?? null });
 }
 
 /// Elevates for this one run regardless of the item's own setting, so a UAC
 /// prompt appears even for something normally launched unelevated.
-export function launchItemAsAdmin(itemId: string) {
-  return invoke<LaunchItem>("launch_item_as_admin", { itemId });
+export function launchItemAsAdmin(itemId: string, runtimeArgs?: string) {
+  return invoke<LaunchItem>("launch_item_as_admin", {
+    itemId,
+    runtimeArgs: runtimeArgs ?? null,
+  });
+}
+
+/// The Windows tools the launcher can open without the user adding anything.
+export function listBuiltinTools() {
+  return invoke<BuiltinTool[]>("list_builtin_tools");
+}
+
+/// Opens one of those tools. Windows shows the UAC prompt for the ones that ask
+/// for elevation, and a refusal comes back as an error.
+export function launchBuiltinTool(toolId: string) {
+  return invoke<void>("launch_builtin_tool", { toolId });
 }
 
 /// Whether the item's target is no longer on disk. Asked after a launch has
@@ -151,11 +174,16 @@ export function setTheme(theme: Settings["theme"]) {
   return invoke<Settings>("set_theme", { theme });
 }
 
-/// Whether the OS is painting a backdrop behind the window right now. Applying
-/// an effect reports no failure of its own, so the interface asks instead of
-/// assuming.
-export function windowBackdropActive() {
-  return invoke<boolean>("window_backdrop_active");
+export function setFollowSystemTheme(follow: boolean) {
+  return invoke<Settings>("set_follow_system_theme", { follow });
+}
+
+/// Paints the backdrop the theme on screen asks for, or clears the one a
+/// previous theme left, and answers whether one is now in place. The interface
+/// calls this with the theme it is showing, which is not always the stored one:
+/// it follows the system when it is told to.
+export function applyWindowBackdrop(theme: Settings["theme"]) {
+  return invoke<boolean>("apply_window_backdrop", { theme });
 }
 
 export function syncWindowSize(width: number, height: number) {

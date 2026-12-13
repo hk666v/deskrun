@@ -7,6 +7,7 @@ export interface SearchIndexEntry {
   normalizedName: string;
   normalizedNote: string;
   normalizedAlias: string;
+  normalizedTags: string;
   normalizedCombined: string;
   pinyinFullName: string;
   pinyinInitialsName: string;
@@ -31,13 +32,15 @@ export function normalizeSearchValue(value: string) {
 export function buildSearchIndexEntry(item: LaunchItem): SearchIndexEntry {
   const note = item.note ?? "";
   const alias = item.alias ?? "";
-  const joined = [item.name, alias, note].filter(Boolean).join(" ");
+  const tags = (item.tags ?? []).join(" ");
+  const joined = [item.name, alias, note, tags].filter(Boolean).join(" ");
 
   return {
     id: item.id,
     normalizedName: normalizeSearchValue(item.name),
     normalizedNote: normalizeSearchValue(note),
     normalizedAlias: normalizeSearchValue(alias),
+    normalizedTags: normalizeSearchValue(tags),
     normalizedCombined: normalizeSearchValue(joined),
     pinyinFullName: toFullPinyin(item.name),
     pinyinInitialsName: toInitialPinyin(item.name),
@@ -126,6 +129,9 @@ export function calculateNormalizedSearchScore(
   // An alias is a keyword the user chose for this item, so it outranks the
   // free-form note but never the name itself.
   score = Math.max(score, matchTier(entry.normalizedAlias, normalizedQuery, 1480, 1400, 1330));
+  // A tag is a label the user chose for this item, so it ranks just under the
+  // alias and well above the free-form note.
+  score = Math.max(score, matchTier(entry.normalizedTags, normalizedQuery, 1440, 1360, 1290));
   score = Math.max(score, matchTier(entry.pinyinFullAlias, normalizedQuery, 1120, 1060, 1000));
   score = Math.max(score, matchTier(entry.pinyinInitialsAlias, normalizedQuery, 720, 680, 640));
   score = Math.max(score, matchTier(entry.normalizedNote, normalizedQuery, 980, 920, 860));

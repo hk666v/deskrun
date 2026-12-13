@@ -33,6 +33,7 @@ function nav(overrides: Partial<NavigationFacts> = {}): NavigationFacts {
     matchesFocusSearch: false,
     matchesSelectNext: false,
     matchesSelectPrevious: false,
+    hasSelection: false,
     ...overrides,
   };
 }
@@ -77,6 +78,17 @@ describe("decideKeyAction", () => {
       type: "close-settings",
     });
     expect(decideKeyAction(key({ key: "Escape" }), nav())).toEqual({ type: "hide" });
+  });
+
+  it("hands back a bulk selection before it hides the window", () => {
+    expect(decideKeyAction(key({ key: "Escape" }), nav({ hasSelection: true }))).toEqual({
+      type: "clear-selection",
+    });
+    // An overlay still unwinds first: closing the thing on screen matters more
+    // than the rows behind it.
+    expect(
+      decideKeyAction(key({ key: "Escape" }), nav({ overlay: "editor", hasSelection: true })),
+    ).toEqual({ type: "close-editor" });
   });
 
   it("answers the confirm bar from the keyboard and stands down behind it", () => {

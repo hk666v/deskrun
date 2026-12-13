@@ -1,9 +1,11 @@
-import { Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   acknowledgeItem,
+  applyBulkAction,
+  applyWindowBackdrop,
   createGroup,
   createItem,
   deleteGroup,
@@ -13,8 +15,10 @@ import {
   hideMainWindow,
   importPaths,
   itemTargetGone,
+  launchBuiltinTool,
   launchItem,
   launchItemAsAdmin,
+  listBuiltinTools,
   moveGroup,
   renameGroup,
   reorderItems,
@@ -22,8 +26,8 @@ import {
   syncWindowSize,
   toggleFavorite,
   updateItem,
-  windowBackdropActive,
 } from "./lib/commands";
+import { BuiltinToolsPanel } from "./components/BuiltinToolsPanel";
 import { GroupSidebar } from "./components/GroupSidebar";
 import { DiscoveryPanel } from "./components/DiscoveryPanel";
 import {
@@ -42,13 +46,14 @@ import { displayOrder, hasBeenLaunched } from "./lib/item-order";
 import { childrenOf, flattenGroups } from "./lib/group-tree";
 import type { QueryAction } from "./lib/query-actions";
 import { t } from "./lib/i18n";
-import {
-  DISCOVERY_VIEW_ID,
-  SYSTEM_VIEWS,
-  isComputedView,
-} from "./lib/views";
+import { SYSTEM_VIEWS, TOOLS_VIEW_ID, isComputedView, isPanelView } from "./lib/views";
 import { revealItemLocation } from "./lib/location";
+import { needsLaunchPrompt } from "./lib/prompt";
+import { toolLabel } from "./lib/builtin-tools";
+import { resolveTheme } from "./lib/theme";
 import type {
+  BuiltinTool,
+  BulkActionPayload,
   ConfigDirectoryInfo,
   CreateItemPayload,
   Group,
@@ -74,6 +79,7 @@ const DEFAULT_SETTINGS: Settings = {
   accent: "amber",
   density: "comfortable",
   theme: "instrument",
+  followSystemTheme: false,
   windowWidth: 760,
   windowHeight: 560,
   followCursorMonitor: true,
@@ -91,6 +97,11 @@ const DEFAULT_CONFIG_DIRECTORY: ConfigDirectoryInfo = {
   defaultPath: "",
   usingCustomPath: false,
 };
+
+/// The "no group" choice in the bulk move picker. A generated group id can
+/// never be this value, so the control cannot file items under a group that
+/// does not exist.
+const UNGROUPED_OPTION = "__none__";
 
 /// Turns anything a rejected `invoke` can throw into a line the user can read.
 /// Tauri rejects with the plain string the Rust side returned.
@@ -114,6 +125,7 @@ function createPayloadFor(
     name: payload.name,
     note: payload.note,
     alias: payload.alias,
+    tags: payload.tags,
     groupId: payload.groupId,
   };
 
@@ -190,7 +202,48 @@ function App() {
   /// launched once yet. The backend keeps the list, so a restart does not turn
   /// a config somebody handed over into something that runs unheard.
   const [untrustedItemIds, setUntrustedItemIds] = createSignal<string[]>([]);
+  /// The items picked out for a bulk action. A different thing from the
+  /// keyboard's cursor, and given back by Escape before anything else closes.
+  const [selectedIds, setSelectedIds] = createSignal<string[]>([]);
+
+  /// The Windows tools the launcher can open without the user adding anything.
+  /// The list is fixed, so it is fetched the first time the view is opened
+  /// rather than on every launch of the window.
+  const [builtinTools, setBuiltinTools] = createSignal<BuiltinTool[]>([]);
+  const [toolsLoading, setToolsLoading] = createSignal(false);
+  const [toolsError, setToolsError] = createSignal("");
+  /// Bumped whenever the keyboard has to go back to the tools panel.
+  const [toolsFocusTick, setToolsFocusTick] = createSignal(0);
+
+  const ensureBuiltinTools = () => {
+    if (builtinTools().length > 0 || toolsLoading()) {
+      return;
+    }
+
+    setToolsLoading(true);
+    void listBuiltinTools()
+      .then((tools) => {
+        setBuiltinTools(tools);
+        setToolsError("");
+      })
+      .catch((error: unknown) => setToolsError(describeError(error)))
+      .finally(() => setToolsLoading(false));
+  };
+
+  createEffect(() => {
+    if (currentGroupId() === TOOLS_VIEW_ID) {
+      ensureBuiltinTools();
+    }
+  });
+
+  /// The item waiting for a value before it can launch, and whether this run
+  /// should also be elevated.
+  const [promptState, setPromptState] = createSignal<{
+    item: LaunchItem;
+    asAdmin: boolean;
+  } | null>(null);
   let searchInput!: HTMLInputElement;
+  let promptInput: HTMLInputElement | undefined;
   let feedbackTimer: number | undefined;
   let summonTimer: number | undefined;
   /// Which drag the last reorder response belongs to. Two drops in quick
@@ -200,14 +253,32 @@ function App() {
 
   const isGroupExpanded = (groupId: string) => !collapsedGroups().has(groupId);
 
+  /// Whether Windows itself is in light mode. The webview reports the same
+  /// preference the OS has, and says when it changes.
+  const [systemLight, setSystemLight] = createSignal(false);
+
+  onMount(() => {
+    const media = window.matchMedia("(prefers-color-scheme: light)");
+    setSystemLight(media.matches);
+    const onChange = (event: MediaQueryListEvent) => setSystemLight(event.matches);
+    media.addEventListener("change", onChange);
+    onCleanup(() => media.removeEventListener("change", onChange));
+  });
+
+  /// The theme on screen, which is not always the chosen one: it follows the
+  /// system when it is told to.
+  const effectiveTheme = createMemo(() =>
+    resolveTheme(settings().theme, settings().followSystemTheme, systemLight()),
+  );
+
   // Accent, density and theme are attributes on the root: the palettes, the
-  // compact overrides and the three looks all live in CSS, so switching one is
-  // a single write and no component has to know a theme exists.
+  // compact overrides and the looks all live in CSS, so switching one is a
+  // single write and no component has to know a theme exists.
   createEffect(() => {
     const root = document.documentElement;
     root.dataset.accent = settings().accent;
     root.dataset.density = settings().density;
-    root.dataset.theme = settings().theme;
+    root.dataset.theme = effectiveTheme();
   });
 
   /// Whether the OS is painting a backdrop behind the window. Only the Fluent
@@ -217,14 +288,11 @@ function App() {
   const [backdrop, setBackdrop] = createSignal(false);
 
   createEffect(() => {
-    // The answer depends on the theme, so the question is asked again whenever
-    // it changes — and not at all for the two themes that never want one.
-    if (settings().theme !== "fluent") {
-      setBackdrop(false);
-      return;
-    }
-
-    void windowBackdropActive()
+    // Asked again whenever the theme on screen changes, whichever side of it
+    // changed: the setting, or Windows switching appearance under it. The call
+    // is what clears the backdrop a previous theme left, so it is made for every
+    // theme rather than only for the one that wants one.
+    void applyWindowBackdrop(effectiveTheme())
       .then(setBackdrop)
       .catch(() => setBackdrop(false));
   });
@@ -261,7 +329,7 @@ function App() {
   ]);
 
   const syncSelection = (nextItems: LaunchItem[]) => {
-    if (currentGroupId() === DISCOVERY_VIEW_ID) {
+    if (isPanelView(currentGroupId())) {
       setSelectedItemId(null);
       return;
     }
@@ -315,6 +383,17 @@ function App() {
   /// this, a click on a group or a card leaves the focus on the button and the
   /// next keystroke goes nowhere.
   const focusSearch = () => searchInput?.focus();
+
+  /// Where the caret goes when nothing else wants it. The tools panel has a
+  /// field of its own and the launcher's search box has nothing to search while
+  /// it is open, so the panel keeps the keyboard.
+  const focusHome = () => {
+    if (currentGroupId() === TOOLS_VIEW_ID) {
+      setToolsFocusTick((tick) => tick + 1);
+      return;
+    }
+    searchInput?.focus();
+  };
 
   const notify = (message: string) => {
     setFeedback(message);
@@ -376,6 +455,19 @@ function App() {
     discoveryCandidates,
   });
 
+  /// What the sidebar shows beside each view. The tools are not library items,
+  /// so nothing in the library can count them; their number is the list's own.
+  const sidebarCounts = createMemo(() => {
+    const counts = new Map(viewCounts());
+    counts.set(TOOLS_VIEW_ID, builtinTools().length);
+    return counts;
+  });
+
+  const openBuiltinTool = (tool: BuiltinTool) =>
+    run(async () => {
+      await launchBuiltinTool(tool.id);
+    }, t("tools.launchError", { name: toolLabel(tool) }));
+
   /// Queues the in-app delete confirm. Only the wording differs between asking
   /// for a delete and finding that there is nothing left to launch; the action
   /// is the same one either way.
@@ -425,6 +517,44 @@ function App() {
     await run(queued.action, t("app.actionFailed"));
   };
 
+  /// Adds or removes one item from the bulk selection. Ctrl is the way in,
+  /// and Escape hands the whole selection back.
+  const toggleSelected = (itemId: string) => {
+    setSelectedIds((current) =>
+      current.includes(itemId)
+        ? current.filter((id) => id !== itemId)
+        : [...current, itemId],
+    );
+  };
+
+  const clearSelection = () => setSelectedIds([]);
+
+  /// Applies one change to everything selected in a single write. The command
+  /// answers with the whole library, because a move renumbers the groups it
+  /// touched.
+  const runBulk = (payload: Omit<BulkActionPayload, "itemIds">, message: string) =>
+    run(async () => {
+      setItems(await applyBulkAction({ ...payload, itemIds: selectedIds() }));
+      clearSelection();
+      notify(message);
+    }, t("app.bulkError"));
+
+  /// Deleting a whole selection is not undoable, so it asks once for all of
+  /// them rather than once per row.
+  const confirmBulkDelete = () => {
+    const count = selectedIds().length;
+    if (count === 0) {
+      return;
+    }
+    setPendingAction({
+      message: t("batch.deleteConfirm", { count }),
+      confirm: t("common.delete"),
+      action: async () => {
+        await runBulk({ delete: true }, t("batch.deleted", { count }));
+      },
+    });
+  };
+
   /// Hiding the sidebar is a decision about the window rather than about the
   /// moment, so it is remembered: a launcher is opened dozens of times a day,
   /// and putting the column back every time would make the setting useless.
@@ -444,7 +574,7 @@ function App() {
       setDialogBusy(false);
       // The native window took the focus, and typing has to work the moment the
       // launcher is back.
-      focusSearch();
+      focusHome();
     }
   };
 
@@ -505,13 +635,43 @@ function App() {
     }, t("app.addFolderError"));
   };
 
-  const performLaunch = async (item: LaunchItem) => {
+  const performLaunch = async (item: LaunchItem, answer?: string) => {
     setContextMenu(null);
     clearHoverPreview();
-    const launched = await launchItem(item.id);
+    const launched = await launchItem(item.id, answer);
     setItems((current) =>
       current.map((entry) => (entry.id === launched.id ? launched : entry)),
     );
+  };
+
+  /// Launches now, with whatever the prompt collected. Every path that reaches
+  /// the backend comes through here, so a failure reads the same whether the
+  /// launch was a click, Enter or an answer to the prompt.
+  const launchNow = async (item: LaunchItem, asAdmin: boolean, answer?: string) => {
+    if (asAdmin) {
+      await run(async () => {
+        const launched = await launchItemAsAdmin(item.id, answer);
+        setItems((current) =>
+          current.map((entry) => (entry.id === launched.id ? launched : entry)),
+        );
+        notify(t("app.ranAsAdmin", { name: item.name }));
+      }, t("app.adminError"));
+      return;
+    }
+
+    try {
+      await performLaunch(item, answer);
+    } catch (error) {
+      // A target that has gone is the one launch failure the user can do
+      // something about: the item will never work again, and the only reason it
+      // is still in the list is that nobody has removed it.
+      if (await targetIsGone(item)) {
+        confirmDelete(item, t("app.targetGone", { name: item.name }));
+        return;
+      }
+
+      notify(t("app.launchFailed", { error: describeError(error) }));
+    }
   };
 
   // The preview is only ever up because the pointer is resting on a card, so it
@@ -549,39 +709,31 @@ function App() {
         // the next attempt asks again rather than running unheard.
         await acknowledgeItem(item.id);
         setUntrustedItemIds((current) => current.filter((id) => id !== item.id));
-        if (asAdmin) {
-          await handleLaunchAsAdmin(item);
-        } else {
-          await handleLaunch(item);
-        }
+        await requestLaunch(item, asAdmin);
       },
     });
     return true;
   };
 
-  const handleLaunch = async (item: LaunchItem) => {
+  /// Asks for whatever the item needs before it can run, and otherwise
+  /// launches: an imported item nobody has looked at is confirmed first, and a
+  /// template — or an item that says so — is asked what to fill in.
+  const requestLaunch = async (item: LaunchItem, asAdmin: boolean) => {
     setContextMenu(null);
-    if (queueImportedLaunch(item, false)) {
+    clearHoverPreview();
+    if (queueImportedLaunch(item, asAdmin)) {
       return;
     }
 
-    try {
-      await performLaunch(item);
-    } catch (error) {
-      // A target that has gone is the one launch failure the user can do
-      // something about: the item will never work again, and the only reason it
-      // is still in the list is that nobody has removed it.
-      if (await targetIsGone(item)) {
-        confirmDelete(
-          item,
-          t("app.targetGone", { name: item.name }),
-        );
-        return;
-      }
-
-      notify(t("app.launchFailed", { error: describeError(error) }));
+    if (needsLaunchPrompt(item)) {
+      setPromptState({ item, asAdmin });
+      return;
     }
+
+    await launchNow(item, asAdmin);
   };
+
+  const handleLaunch = (item: LaunchItem) => requestLaunch(item, false);
 
   /// Runs one of the actions offered when nothing matched the query.
   const runQueryAction = async (action: QueryAction) => {
@@ -673,20 +825,19 @@ function App() {
 
   /// Elevates for this one run regardless of the item's own setting, so a UAC
   /// prompt appears even for something normally launched unelevated.
-  const handleLaunchAsAdmin = async (item: LaunchItem) => {
-    setContextMenu(null);
-    clearHoverPreview();
-    if (queueImportedLaunch(item, true)) {
+  const handleLaunchAsAdmin = (item: LaunchItem) => requestLaunch(item, true);
+
+  /// Answers the prompt: the value fills `{q}` in a template, or becomes the
+  /// runtime arguments when the item has no placeholder.
+  const confirmPrompt = async () => {
+    const state = promptState();
+    if (!state) {
       return;
     }
 
-    await run(async () => {
-      const launched = await launchItemAsAdmin(item.id);
-      setItems((current) =>
-        current.map((entry) => (entry.id === launched.id ? launched : entry)),
-      );
-      notify(t("app.ranAsAdmin", { name: item.name }));
-    }, t("app.adminError"));
+    const answer = promptInput?.value.trim() ?? "";
+    setPromptState(null);
+    await launchNow(state.item, state.asAdmin, answer.length > 0 ? answer : undefined);
   };
 
   const handleDuplicate = async (item: LaunchItem) => {
@@ -872,7 +1023,9 @@ function App() {
     overlay: () =>
       pendingAction()
         ? "confirm"
-        : contextMenu()
+        : promptState()
+          ? "prompt"
+          : contextMenu()
           ? "context-menu"
           : editorState()
             ? "editor"
@@ -893,6 +1046,9 @@ function App() {
     onCloseSettings: () => setSettingsOpen(false),
     onCloseConfirm: () => setPendingAction(null),
     onConfirmPending: confirmPendingAction,
+    onClosePrompt: () => setPromptState(null),
+    hasSelection: () => selectedIds().length > 0,
+    onClearSelection: clearSelection,
     onHide: hideLauncher,
     onFocusSearch: focusSearch,
     onConfirm: confirmSelection,
@@ -901,13 +1057,21 @@ function App() {
     onOpenSettings: () => setSettingsOpen(true),
   });
 
+  // The prompt is the only thing on screen that can take the keystroke, so the
+  // caret goes straight into it rather than waiting to be clicked.
+  createEffect(() => {
+    if (promptState()) {
+      window.setTimeout(() => promptInput?.focus(), 0);
+    }
+  });
+
   // Put the caret back in the search box whenever the last overlay closes, so
   // the user can carry on typing instead of clicking back into it. Focus used
   // to land on `body`, meaning the next keystroke went nowhere.
   createEffect(() => {
     const overlayOpen = Boolean(editorState() || settingsOpen() || contextMenu());
     if (!overlayOpen) {
-      searchInput?.focus();
+      focusHome();
     }
   });
 
@@ -961,8 +1125,14 @@ function App() {
 
     await register(async () => {
       const unlisten = await listen("deskrun://focus-search", () => {
-        searchInput?.focus();
-        searchInput?.select();
+        // Summoned again with the tools panel open: its own field takes the
+        // keyboard, and the launcher's search box has nothing to select.
+        if (currentGroupId() === TOOLS_VIEW_ID) {
+          focusHome();
+        } else {
+          searchInput?.focus();
+          searchInput?.select();
+        }
 
         // The animation only replays if the class leaves the element first, so
         // it is cleared on a timer rather than left on for the session.
@@ -1057,7 +1227,7 @@ function App() {
           <GroupSidebar
             groups={groups()}
             currentGroupId={currentGroupId()}
-            counts={viewCounts()}
+            counts={sidebarCounts()}
             isExpanded={isGroupExpanded}
             onSetExpanded={setGroupExpanded}
             live={pane() === "groups"}
@@ -1199,12 +1369,14 @@ function App() {
           </div>
   
           <Show
-            when={currentGroupId() === DISCOVERY_VIEW_ID}
+            when={isPanelView(currentGroupId())}
             fallback={
               <ItemGrid
                 items={visibleItems()}
                 viewMode={settings().displayMode}
                 activeItemId={selectedItemId()}
+                selectedIds={selectedIds()}
+                onToggleSelect={toggleSelected}
                 sectioned={shouldSectionListItems()}
                 query={query()}
                 viewId={currentGroupId()}
@@ -1233,22 +1405,36 @@ function App() {
               />
             }
           >
-            <DiscoveryPanel
-              busy={discoveryBusy()}
-              error={discoveryError()}
-              candidates={discoveryCandidates()}
-              selectedIds={selectedDiscoveryIds()}
-              searchQuery={discoveryQuery()}
-              hideExisting={hideExistingDiscovery()}
-              scanOptions={discoveryScanOptions()}
-              onSearchQueryChange={setDiscoveryQuery}
-              onSetHideExisting={setHideExistingDiscovery}
-              onSetScanOptions={setDiscoveryScanOptions}
-              onToggleAllVisible={toggleAllDiscovered}
-              onToggleSelected={toggleDiscovered}
-              onScan={runDiscoveryScan}
-              onImportSelected={importSelectedDiscoveryItems}
-            />
+            <Show
+              when={currentGroupId() === TOOLS_VIEW_ID}
+              fallback={
+                <DiscoveryPanel
+                  busy={discoveryBusy()}
+                  error={discoveryError()}
+                  candidates={discoveryCandidates()}
+                  selectedIds={selectedDiscoveryIds()}
+                  searchQuery={discoveryQuery()}
+                  hideExisting={hideExistingDiscovery()}
+                  scanOptions={discoveryScanOptions()}
+                  onSearchQueryChange={setDiscoveryQuery}
+                  onSetHideExisting={setHideExistingDiscovery}
+                  onSetScanOptions={setDiscoveryScanOptions}
+                  onToggleAllVisible={toggleAllDiscovered}
+                  onToggleSelected={toggleDiscovered}
+                  onScan={runDiscoveryScan}
+                  onImportSelected={importSelectedDiscoveryItems}
+                />
+              }
+            >
+              <BuiltinToolsPanel
+                tools={builtinTools()}
+                loading={toolsLoading()}
+                error={toolsError()}
+                focusTick={toolsFocusTick()}
+                onLaunch={openBuiltinTool}
+                onFocusSearch={focusSearch}
+              />
+            </Show>
           </Show>
         </div>
       </div>
@@ -1320,6 +1506,103 @@ function App() {
         onClose={() => setSettingsOpen(false)}
         {...settingsCommands}
       />
+
+      <Show when={promptState()}>
+        {(state) => (
+          <div class="fixed inset-0 z-scrim flex items-start justify-center bg-scrim pt-24 backdrop-blur-[2px]">
+            <div class="overlay-glass w-[420px] max-w-[calc(100vw-32px)] animate-pop-in rounded-panel p-3">
+              <p class="text-label text-fg-muted">
+                {t("prompt.title", { name: state().item.name })}
+              </p>
+              <input
+                ref={(element) => {
+                  promptInput = element;
+                }}
+                class="field-input mt-2"
+                placeholder={t("prompt.placeholder")}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    void confirmPrompt();
+                  }
+                }}
+              />
+              <p class="mt-1.5 text-meta text-fg-subtle">{t("prompt.hint")}</p>
+            </div>
+          </div>
+        )}
+      </Show>
+
+      <Show when={selectedIds().length > 0}>
+        <div class="overlay-glass fixed inset-x-0 bottom-0 z-toast flex animate-pop-in items-center gap-2 px-4 py-3">
+          <p class="min-w-0 flex-1 truncate text-label text-fg-muted">
+            {t("batch.selected", { count: selectedIds().length })}
+          </p>
+          <select
+            class="field-input field-select w-auto shrink-0"
+            onChange={(event) => {
+              const value = event.currentTarget.value;
+              // The first option is the label, not a choice: putting it back
+              // keeps the control from reading as "moved to Move to…".
+              event.currentTarget.value = "";
+              if (value === "") {
+                return;
+              }
+              void runBulk(
+                {
+                  moveToGroup: true,
+                  groupId: value === UNGROUPED_OPTION ? null : value,
+                },
+                t("batch.moved", { count: selectedIds().length }),
+              );
+            }}
+          >
+            <option value="">{t("batch.moveTo")}</option>
+            <option value={UNGROUPED_OPTION}>{t("editor.ungrouped")}</option>
+            <For each={groups()}>
+              {(group) => <option value={group.id}>{group.name}</option>}
+            </For>
+          </select>
+          <button
+            type="button"
+            class="shrink-0 rounded-sharp border border-line px-3 py-1 text-label text-fg-muted transition-colors duration-100 hover:bg-fill hover:text-fg"
+            onClick={() =>
+              void runBulk(
+                { favorite: true },
+                t("batch.pinned", { count: selectedIds().length }),
+              )
+            }
+          >
+            {t("batch.pin")}
+          </button>
+          <button
+            type="button"
+            class="shrink-0 rounded-sharp border border-line px-3 py-1 text-label text-fg-muted transition-colors duration-100 hover:bg-fill hover:text-fg"
+            onClick={() =>
+              void runBulk(
+                { favorite: false },
+                t("batch.unpinned", { count: selectedIds().length }),
+              )
+            }
+          >
+            {t("batch.unpin")}
+          </button>
+          <button
+            type="button"
+            class="shrink-0 rounded-sharp border border-danger-soft px-3 py-1 text-label text-danger transition-colors duration-100 hover:bg-danger-soft"
+            onClick={confirmBulkDelete}
+          >
+            {t("batch.delete")}
+          </button>
+          <button
+            type="button"
+            class="shrink-0 rounded-sharp border border-line px-3 py-1 text-label text-fg-muted transition-colors duration-100 hover:bg-fill hover:text-fg"
+            onClick={clearSelection}
+          >
+            {t("batch.clear")}
+          </button>
+        </div>
+      </Show>
 
       <Show when={pendingAction()}>
         {(pending) => (

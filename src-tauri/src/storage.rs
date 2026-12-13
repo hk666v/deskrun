@@ -14,9 +14,9 @@ use crate::{
     icons,
     models::{
         kind_for_extension, normalized_accent, normalized_density, normalized_select_key,
-        normalized_shortcut, normalized_theme, normalized_ui_scale, BootstrapData,
-        ConfigDirectoryInfo, CreateItemPayload, DiscoveryCandidateImport, Group, IconSource,
-        LaunchItem, LaunchItemKind, LaunchStep, PersistedItems, Settings, StepKind,
+        normalized_shortcut, normalized_tags, normalized_theme, normalized_ui_scale, BootstrapData,
+        BulkUpdatePayload, ConfigDirectoryInfo, CreateItemPayload, DiscoveryCandidateImport, Group,
+        IconSource, LaunchItem, LaunchItemKind, LaunchStep, PersistedItems, Settings, StepKind,
         UpdateItemPayload, WindowSizeLimits, DEFAULT_FOCUS_SEARCH_KEY, DEFAULT_TOGGLE_SIDEBAR_KEY,
     },
 };
@@ -490,6 +490,12 @@ impl StorageState {
         self.persist_settings()
     }
 
+    pub fn set_follow_system_theme(&mut self, follow: bool) -> Result<()> {
+        self.settings.follow_system_theme = follow;
+        self.settings_dirty = true;
+        self.persist_settings()
+    }
+
     pub fn set_window_size(
         &mut self,
         width: u32,
@@ -650,11 +656,13 @@ impl StorageState {
             note: normalize_optional_text(payload.note),
             alias: normalize_optional_text(payload.alias),
             steps,
+            tags: normalized_tags(payload.tags),
             fixed_args: normalize_optional_text(payload.fixed_args),
             runtime_args: normalize_optional_text(payload.runtime_args),
             working_dir: payload.working_dir.and_then(normalize_text),
             keep_open: payload.keep_open.unwrap_or(false),
             run_as_admin: payload.run_as_admin.unwrap_or(false),
+            prompt_for_args: payload.prompt_for_args.unwrap_or(false),
             is_favorite: false,
             launch_count: 0,
             last_launched_at: None,
@@ -703,11 +711,13 @@ impl StorageState {
                 note: None,
                 alias: None,
                 steps: Vec::new(),
+                tags: Vec::new(),
                 fixed_args: None,
                 runtime_args: None,
                 working_dir: None,
                 keep_open: None,
                 run_as_admin: None,
+                prompt_for_args: None,
                 group_id: None,
             })?);
         }
@@ -746,11 +756,13 @@ impl StorageState {
                 note: None,
                 alias: None,
                 steps: Vec::new(),
+                tags: Vec::new(),
                 fixed_args: None,
                 runtime_args: None,
                 working_dir: None,
                 keep_open: None,
                 run_as_admin: None,
+                prompt_for_args: None,
                 group_id: None,
             })?);
         }
@@ -851,6 +863,10 @@ impl StorageState {
             item.steps = steps;
         }
 
+        if let Some(tags) = payload.tags {
+            item.tags = normalized_tags(tags);
+        }
+
         if let Some(fixed_args) = payload.fixed_args {
             item.fixed_args = fixed_args.and_then(normalize_text);
         }
@@ -869,6 +885,10 @@ impl StorageState {
 
         if let Some(run_as_admin) = payload.run_as_admin {
             item.run_as_admin = run_as_admin;
+        }
+
+        if let Some(prompt_for_args) = payload.prompt_for_args {
+            item.prompt_for_args = prompt_for_args;
         }
 
         if let Some(group_id) = requested_group_id {
@@ -927,6 +947,40 @@ impl StorageState {
         let updated = item.clone();
         self.persist_items()?;
         Ok(updated)
+    }
+
+    /// Applies one change to many items in a single write. Moving a whole
+    /// group item by item was one rewrite of `items.json` per row.
+    pub fn apply_bulk(&mut self, payload: BulkUpdatePayload) -> Result<Vec<LaunchItem>> {
+        let ids: HashSet<&str> = payload.item_ids.iter().map(String::as_str).collect();
+        let now = now_iso();
+
+        if payload.delete {
+            self.items_data
+                .items
+                .retain(|item| !ids.contains(item.id.as_str()));
+            for id in &payload.item_ids {
+                icons::remove_cached_icons(id, &self.icons_dir);
+            }
+        } else {
+            for item in &mut self.items_data.items {
+                if !ids.contains(item.id.as_str()) {
+                    continue;
+                }
+
+                if let Some(favorite) = payload.favorite {
+                    item.is_favorite = favorite;
+                }
+                if payload.move_to_group {
+                    item.group_id = payload.group_id.clone();
+                }
+                item.updated_at = now.clone();
+            }
+        }
+
+        self.normalize();
+        self.persist_items()?;
+        Ok(self.sorted_items())
     }
 
     pub fn reorder_items(&mut self, item_ids: Vec<String>) -> Result<Vec<LaunchItem>> {
@@ -1861,11 +1915,13 @@ mod tests {
             note: None,
             alias: None,
             steps: Vec::new(),
+            tags: Vec::new(),
             fixed_args: None,
             runtime_args: None,
             working_dir: None,
             keep_open: false,
             run_as_admin: false,
+            prompt_for_args: false,
             is_favorite: false,
             launch_count: 0,
             last_launched_at: None,
@@ -1959,6 +2015,72 @@ mod tests {
         assert_eq!(created[0].name, "Alpha");
         assert_eq!(storage.items_data.items.len(), 2);
         assert!(storage.items_path.exists());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn following_the_system_theme_is_stored_as_the_flag_it_is() {
+        let dir = scratch_dir("follow-system-theme");
+        let mut storage = storage_in(&dir);
+
+        assert!(!storage.settings().follow_system_theme);
+        storage.set_follow_system_theme(true).unwrap();
+        assert!(storage.settings().follow_system_theme);
+
+        // The document is what a restart reads, so the flag has to be in it.
+        let written: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(dir.join("settings.json")).unwrap()).unwrap();
+        assert_eq!(written["followSystemTheme"], serde_json::Value::Bool(true));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_bulk_change_touches_only_the_items_it_names() {
+        let dir = scratch_dir("bulk");
+        let mut storage = storage_in(&dir);
+        storage.items_data.items = vec![
+            item("a", "Alpha", 0),
+            item("b", "Bravo", 1),
+            item("c", "Charlie", 2),
+        ];
+
+        // Pin two of them and file one under a group, in one write.
+        let updated = storage
+            .apply_bulk(BulkUpdatePayload {
+                item_ids: vec!["a".into(), "c".into()],
+                move_to_group: true,
+                group_id: Some("other".into()),
+                favorite: Some(true),
+                delete: false,
+            })
+            .unwrap();
+
+        let by_id = |id: &str| {
+            updated
+                .iter()
+                .find(|item| item.id == id)
+                .cloned()
+                .expect("the item is still there")
+        };
+        assert_eq!(by_id("a").group_id.as_deref(), Some("other"));
+        assert!(by_id("a").is_favorite);
+        assert_eq!(by_id("b").group_id, None);
+        assert!(!by_id("b").is_favorite);
+
+        // Deleting removes them and nothing else.
+        let after_delete = storage
+            .apply_bulk(BulkUpdatePayload {
+                item_ids: vec!["a".into()],
+                move_to_group: false,
+                group_id: None,
+                favorite: None,
+                delete: true,
+            })
+            .unwrap();
+        assert_eq!(after_delete.len(), 2);
+        assert!(after_delete.iter().all(|item| item.id != "a"));
 
         let _ = fs::remove_dir_all(&dir);
     }

@@ -36,7 +36,12 @@ export interface KeyFacts {
   caret: CaretFacts | null;
 }
 
-export type OverlayKind = "confirm" | "context-menu" | "editor" | "settings";
+export type OverlayKind =
+  | "confirm"
+  | "prompt"
+  | "context-menu"
+  | "editor"
+  | "settings";
 
 export interface NavigationFacts {
   pane: "groups" | "results";
@@ -48,6 +53,10 @@ export interface NavigationFacts {
   /// the arrows and Tab always walk, whatever these say.
   matchesSelectNext: boolean;
   matchesSelectPrevious: boolean;
+  /// Whether items are picked out for a bulk action. Escape gives that back
+  /// before it hides the window, because losing a selection of twenty rows to
+  /// a stray key is worse than one more keypress.
+  hasSelection: boolean;
 }
 
 /// What the window should do with a key. The caller turns each action into the
@@ -60,6 +69,8 @@ export type KeyAction =
   | { type: "close-settings" }
   | { type: "close-confirm" }
   | { type: "confirm-pending" }
+  | { type: "close-prompt" }
+  | { type: "clear-selection" }
   | { type: "open-settings" }
   | { type: "toggle-sidebar" }
   | { type: "focus-search" }
@@ -114,6 +125,11 @@ export function decideKeyAction(key: KeyFacts, nav: NavigationFacts): KeyAction 
     if (nav.overlay === "confirm") {
       return { type: "close-confirm" };
     }
+    // The prompt is the newest thing asked of the user, so Escape takes it
+    // back before anything behind it.
+    if (nav.overlay === "prompt") {
+      return { type: "close-prompt" };
+    }
     if (nav.overlay === "context-menu") {
       return { type: "close-context-menu" };
     }
@@ -122,6 +138,9 @@ export function decideKeyAction(key: KeyFacts, nav: NavigationFacts): KeyAction 
     }
     if (nav.overlay === "settings") {
       return { type: "close-settings" };
+    }
+    if (nav.hasSelection) {
+      return { type: "clear-selection" };
     }
     return { type: "hide" };
   }

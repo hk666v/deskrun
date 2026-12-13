@@ -7,6 +7,7 @@
  */
 import type {
   BootstrapData,
+  BuiltinTool,
   DiscoveryCandidate,
   Group,
   LaunchItem,
@@ -57,6 +58,7 @@ export const fixtureItems: LaunchItem[] = [
     kind: "link",
     target: "D:\\hk-tools\\BurpSuite V2024.2.1.2\\CNBurp-2024.2.1.2.VBS.lnk",
     note: "抓包工具",
+    tags: ["代理", "抓包"],
     isFavorite: true,
     launchCount: 12,
     lastLaunchedAt: "2026-09-22T00:14:00Z",
@@ -82,6 +84,7 @@ export const fixtureItems: LaunchItem[] = [
     command: "cmd.exe",
     fixedArgs: "C:\\D:\\hk-tools\\env\\Java\\jdk-17\\bin\\javaw.exe -jar fofaviewer.jar",
     note: "信息收集工具",
+    tags: ["信息收集"],
     isFavorite: true,
     launchCount: 10,
     groupId: "group-hkmisc",
@@ -180,6 +183,7 @@ export function fixtureBootstrap(
   theme: Settings["theme"] = "instrument",
   selectNextKey = "",
   selectPreviousKey = "",
+  followSystemTheme = false,
 ): BootstrapData {
   return {
     // Copies, not the arrays themselves: the shim's mutating handlers push into
@@ -196,6 +200,7 @@ export function fixtureBootstrap(
       accent,
       density,
       theme,
+      followSystemTheme,
       windowWidth: 760,
       windowHeight: 560,
       windowX: null,
@@ -217,6 +222,30 @@ export function fixtureBootstrap(
     untrustedItemIds: [],
   };
 }
+
+/// A few of the real tools, so the panel can be exercised in a browser. The
+/// real list comes from the backend and is longer.
+export const fixtureBuiltinTools: BuiltinTool[] = [
+  { id: "taskmgr", name: "Task Manager", command: "taskmgr", keepOpen: false, runAsAdmin: false },
+  { id: "cmd", name: "Command Prompt", command: "cmd", keepOpen: false, runAsAdmin: false },
+  { id: "regedit", name: "Registry Editor", command: "regedit", keepOpen: false, runAsAdmin: true },
+  {
+    id: "devmgmt",
+    name: "Device Manager",
+    command: "mmc devmgmt.msc",
+    keepOpen: false,
+    runAsAdmin: true,
+  },
+  {
+    id: "ipconfig",
+    name: "IP Configuration",
+    command: "ipconfig /all",
+    keepOpen: true,
+    runAsAdmin: false,
+  },
+  { id: "notepad", name: "Notepad", command: "notepad", keepOpen: false, runAsAdmin: false },
+  { id: "calc", name: "Calculator", command: "calc", keepOpen: false, runAsAdmin: false },
+];
 
 const DISCOVERY_NAMES = [
   "7-Zip File Manager",

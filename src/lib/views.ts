@@ -5,6 +5,7 @@ export const FAVORITES_VIEW_ID = "__favorites__";
 export const RECENT_VIEW_ID = "__recent__";
 export const FREQUENT_VIEW_ID = "__frequent__";
 export const DISCOVERY_VIEW_ID = "__discovery__";
+export const TOOLS_VIEW_ID = "__tools__";
 
 /// The built-in views the launcher computes from the whole library rather than
 /// from a group. They share the rules that follow from that: they are not
@@ -15,8 +16,15 @@ export function isComputedView(id: string | null): boolean {
     id === FAVORITES_VIEW_ID ||
     id === RECENT_VIEW_ID ||
     id === FREQUENT_VIEW_ID ||
-    id === DISCOVERY_VIEW_ID
+    id === DISCOVERY_VIEW_ID ||
+    id === TOOLS_VIEW_ID
   );
+}
+
+/// The views that draw a panel of their own instead of the item grid. Nothing
+/// in the library is on screen in either, so there is no item to select.
+export function isPanelView(id: string | null): boolean {
+  return id === DISCOVERY_VIEW_ID || id === TOOLS_VIEW_ID;
 }
 
 /// The built-in views in the order their tabs are drawn. `null` is every item
@@ -32,6 +40,7 @@ export const SYSTEM_VIEWS: Array<{ id: string | null; label: string }> = [
   { id: RECENT_VIEW_ID, label: t("view.recent") },
   { id: FREQUENT_VIEW_ID, label: t("view.frequent") },
   { id: DISCOVERY_VIEW_ID, label: t("view.discovery") },
+  { id: TOOLS_VIEW_ID, label: t("view.tools") },
 ];
 
 /// Every view in the order the tabs are drawn: the built-in ones, then the

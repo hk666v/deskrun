@@ -4,7 +4,9 @@ import {
   FAVORITES_VIEW_ID,
   FREQUENT_VIEW_ID,
   RECENT_VIEW_ID,
+  TOOLS_VIEW_ID,
   isComputedView,
+  isPanelView,
   stepView,
   viewIds,
 } from "./views";
@@ -23,13 +25,14 @@ describe("viewIds", () => {
       RECENT_VIEW_ID,
       FREQUENT_VIEW_ID,
       DISCOVERY_VIEW_ID,
+      TOOLS_VIEW_ID,
       "g-system",
       "g-misc",
     ]);
   });
 
   it("is the built-in views alone when there are no groups", () => {
-    expect(viewIds([])).toHaveLength(5);
+    expect(viewIds([])).toHaveLength(6);
   });
 });
 
@@ -40,12 +43,22 @@ describe("isComputedView", () => {
       RECENT_VIEW_ID,
       FREQUENT_VIEW_ID,
       DISCOVERY_VIEW_ID,
+      TOOLS_VIEW_ID,
     ]) {
       expect(isComputedView(id)).toBe(true);
     }
 
     expect(isComputedView(null)).toBe(false);
     expect(isComputedView("g-system")).toBe(false);
+  });
+});
+
+describe("isPanelView", () => {
+  it("is the views that draw a panel instead of the item grid", () => {
+    expect(isPanelView(DISCOVERY_VIEW_ID)).toBe(true);
+    expect(isPanelView(TOOLS_VIEW_ID)).toBe(true);
+    expect(isPanelView(FAVORITES_VIEW_ID)).toBe(false);
+    expect(isPanelView(null)).toBe(false);
   });
 });
 

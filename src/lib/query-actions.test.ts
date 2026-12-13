@@ -1,57 +1,93 @@
 import { describe, expect, it } from "vitest";
-import { buildQueryActions, readNumber, resolveUrl, searchUrl } from "./query-actions";
+import {
+  buildQueryActions,
+  convertUnits,
+  evaluateExpression,
+  formatNumber,
+  readCalculation,
+  resolveUrl,
+  searchUrl,
+} from "./query-actions";
 
-describe("readNumber", () => {
-  it("reads a hex literal and offers the decimal counterpart", () => {
-    const reading = readNumber("0x1f");
-    expect(reading?.decimal).toBe("31");
-    expect(reading?.counterpart).toBe("31");
+describe("evaluateExpression", () => {
+  it("applies precedence and parentheses", () => {
+    expect(evaluateExpression("2+2*3")).toBe(8);
+    expect(evaluateExpression("(2+2)*3")).toBe(12);
+    expect(evaluateExpression("2^10")).toBe(1024);
+    expect(evaluateExpression("2^3^2")).toBe(512);
   });
 
-  it("reads an h-suffixed hex literal", () => {
-    expect(readNumber("1fh")?.decimal).toBe("31");
-    expect(readNumber("FFh")?.decimal).toBe("255");
+  it("reads a unary minus and a decimal point", () => {
+    expect(evaluateExpression("-3+5")).toBe(2);
+    expect(evaluateExpression("1.5*2")).toBe(3);
+    expect(evaluateExpression("-(2+3)")).toBe(-5);
   });
 
-  it("reads the binary and octal prefixes", () => {
-    expect(readNumber("0b1010")?.decimal).toBe("10");
-    expect(readNumber("0o17")?.decimal).toBe("15");
+  it("reads a trailing percent as a hundredth", () => {
+    expect(evaluateExpression("15%")).toBe(0.15);
+    expect(evaluateExpression("200*15%")).toBe(30);
+    expect(evaluateExpression("15% of 200")).toBe(30);
   });
 
-  it("treats bare digits as decimal and offers hex back", () => {
-    const reading = readNumber("255");
-    expect(reading?.base).toBe(10);
-    expect(reading?.counterpart).toBe("0xff");
+  it("refuses anything that is not arithmetic", () => {
+    for (const term of ["nuclei", "2 +", "(2+3", "2 3", "2**3", "alert(1)", "", "0x1f"]) {
+      expect(evaluateExpression(term)).toBeNull();
+    }
   });
 
-  it("keeps every representation consistent", () => {
-    const reading = readNumber("255");
-    expect(reading?.hex).toBe("0xff");
-    expect(reading?.binary).toBe("0b11111111");
-    expect(reading?.octal).toBe("0o377");
+  it("refuses division by zero rather than answering Infinity", () => {
+    expect(evaluateExpression("1/0")).toBeNull();
+    expect(evaluateExpression("1%0")).toBeNull();
   });
 
-  /// Routing this through a JS number would silently round it.
-  it("stays exact past what a double can hold", () => {
-    expect(readNumber("0xffffffffffffffff")?.decimal).toBe("18446744073709551615");
+  it("refuses input too long to be a sum somebody typed", () => {
+    expect(evaluateExpression("1+".repeat(40) + "1")).toBeNull();
+  });
+});
+
+describe("convertUnits", () => {
+  it("converts within a family", () => {
+    expect(convertUnits("10 km to mi")?.value).toBe("6.21371192237");
+    expect(convertUnits("1 kg in g")?.value).toBe("1000");
+    expect(convertUnits("2gb as mb")?.value).toBe("2000");
+    expect(convertUnits("90 min to h")?.value).toBe("1.5");
   });
 
-  /// `1b` is the ambiguous case — binary with a suffix, or hex without a prefix?
-  /// Only the prefixed forms are accepted, so it is deliberately not a number.
-  it("refuses the ambiguous suffix forms", () => {
-    expect(readNumber("1b")).toBeNull();
-    expect(readNumber("17o")).toBeNull();
+  it("converts temperatures through Celsius", () => {
+    expect(convertUnits("100 f to c")?.value).toBe("37.7777777778");
+    expect(convertUnits("0 c to f")?.value).toBe("32");
+    expect(convertUnits("300 k to c")?.value).toBe("26.85");
   });
 
-  it("refuses anything that is not a number", () => {
-    expect(readNumber("nuclei")).toBeNull();
-    expect(readNumber("")).toBeNull();
-    expect(readNumber("0x")).toBeNull();
-    expect(readNumber("12 34")).toBeNull();
+  it("refuses units that do not belong together", () => {
+    expect(convertUnits("10 km to kg")).toBeNull();
+    expect(convertUnits("10 km")).toBeNull();
+    expect(convertUnits("km to mi")).toBeNull();
+  });
+});
+
+describe("formatNumber", () => {
+  it("drops the noise a double carries", () => {
+    expect(formatNumber(0.1 + 0.2)).toBe("0.3");
+    expect(formatNumber(1024)).toBe("1024");
+  });
+});
+
+describe("readCalculation", () => {
+  it("answers a sum", () => {
+    expect(readCalculation("2+2")?.value).toBe("4");
   });
 
-  it("refuses input too long to be a useful readout", () => {
-    expect(readNumber("1".repeat(25))).toBeNull();
+  it("answers a conversion and says what it converted", () => {
+    const calculation = readCalculation("10 km to mi");
+    expect(calculation?.value).toBe("6.21371192237");
+    expect(calculation?.detail).toBe("10 km → mi");
+  });
+
+  it("is not a number reader any more", () => {
+    // The base conversion is gone on purpose: a bare number is just a search.
+    expect(readCalculation("0x1f")).toBeNull();
+    expect(readCalculation("255")).toBeNull();
   });
 });
 
@@ -112,9 +148,13 @@ describe("buildQueryActions", () => {
     ]);
   });
 
-  it("offers a conversion alongside the web search", () => {
-    const actions = buildQueryActions("0x1f");
-    expect(actions.map((action) => action.kind)).toEqual(["number", "web"]);
-    expect(actions[0].label).toBe("Copy 31");
+  it("offers a calculation alongside the web search", () => {
+    const actions = buildQueryActions("2+2");
+    expect(actions.map((action) => action.kind)).toEqual(["calc", "web"]);
+    expect(actions[0].label).toBe("Copy 4");
+  });
+
+  it("no longer offers a base conversion", () => {
+    expect(buildQueryActions("0x1f").map((action) => action.kind)).toEqual(["web"]);
   });
 });

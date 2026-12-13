@@ -9,6 +9,9 @@ interface ItemGridProps {
   items: LaunchItem[];
   viewMode: "grid" | "list";
   activeItemId: string | null;
+  /// The items picked out for a bulk action.
+  selectedIds: string[];
+  onToggleSelect: (itemId: string) => void;
   sortable: boolean;
   sectioned: boolean;
   query: string;
@@ -35,7 +38,7 @@ interface ItemGridProps {
 
 const QUERY_ACTION_TAG: Record<QueryAction["kind"], string> = {
   url: "URL",
-  number: "NUM",
+  calc: "CALC",
   web: "WEB",
 };
 
@@ -86,6 +89,7 @@ export function ItemGrid(props: ItemGridProps) {
       index={index}
       layout={props.viewMode}
       active={item.id === props.activeItemId}
+      selected={props.selectedIds.includes(item.id)}
       live={props.live}
       draggable={props.sortable}
       subdued={subdued}
@@ -103,7 +107,16 @@ export function ItemGrid(props: ItemGridProps) {
       onSelect={() => props.onSelect(item)}
       onPreviewHover={(x, y) => props.onPreviewHover(item, x, y)}
       onPreviewLeave={props.onPreviewLeave}
-      onClick={() => props.onLaunch(item)}
+      // Ctrl is the way into a bulk selection, as it is everywhere else;
+      // a plain click still launches, which is what a launcher is for.
+      onClick={(event) => {
+        if (event.ctrlKey || event.metaKey) {
+          event.preventDefault();
+          props.onToggleSelect(item.id);
+          return;
+        }
+        props.onLaunch(item);
+      }}
       onContextMenu={(x, y) => props.onContextMenu(item, x, y)}
       onDragStart={(event) => {
         setDraggedId(item.id);

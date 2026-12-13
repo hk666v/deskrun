@@ -15,11 +15,13 @@
  */
 import {
   fixtureBootstrap,
+  fixtureBuiltinTools,
   fixtureDiscoveryCandidates,
   fixtureGroups,
   fixtureItems,
 } from "./dev-fixture";
 import { isUsableSelectKey, isUsableShortcut } from "./lib/shortcuts";
+import type { BulkActionPayload } from "./types";
 
 declare global {
   interface Window {
@@ -51,7 +53,8 @@ if (import.meta.env.DEV && !window.__TAURI_INTERNALS__) {
   let hotkey = "Alt+Space";
   let accent: "amber" | "blue" | "green" | "rose" = "amber";
   let density: "comfortable" | "compact" = "comfortable";
-  let theme: "instrument" | "swiss" | "fluent" = "instrument";
+  let theme: "instrument" | "swiss" | "fluent" | "light" = "instrument";
+  let followSystemTheme = false;
 
   const bootstrap = () =>
     fixtureBootstrap(
@@ -67,6 +70,7 @@ if (import.meta.env.DEV && !window.__TAURI_INTERNALS__) {
       theme,
       selectNextKey,
       selectPreviousKey,
+      followSystemTheme,
     );
 
   // Every settings command answers with the settings and nothing else — the
@@ -94,9 +98,13 @@ if (import.meta.env.DEV && !window.__TAURI_INTERNALS__) {
       theme = args.theme as typeof theme;
       return currentSettings();
     },
+    set_follow_system_theme: (args) => {
+      followSystemTheme = Boolean(args.follow);
+      return currentSettings();
+    },
     // A browser tab has nothing behind it to blur, so the Fluent theme renders
     // with its opaque base here — the same fallback Windows 10 gets.
-    window_backdrop_active: () => false,
+    apply_window_backdrop: () => false,
     set_hotkey: (args) => {
       // A real registration can be refused by the OS; nothing here can be, so
       // whatever was pressed is taken.
@@ -272,6 +280,36 @@ if (import.meta.env.DEV && !window.__TAURI_INTERNALS__) {
     },
     acknowledge_item: () => undefined,
     reorder_items: () => fixtureItems,
+    apply_bulk_action: (args) => {
+      const payload = args.payload as BulkActionPayload;
+      const ids = new Set(payload.itemIds);
+
+      if (payload.delete) {
+        for (let index = fixtureItems.length - 1; index >= 0; index -= 1) {
+          if (ids.has(fixtureItems[index].id)) {
+            fixtureItems.splice(index, 1);
+          }
+        }
+      } else {
+        for (const entry of fixtureItems) {
+          if (!ids.has(entry.id)) {
+            continue;
+          }
+          if (payload.favorite !== undefined) {
+            entry.isFavorite = payload.favorite;
+          }
+          if (payload.moveToGroup) {
+            entry.groupId = payload.groupId ?? null;
+          }
+        }
+      }
+
+      return [...fixtureItems];
+    },
+    list_builtin_tools: () => fixtureBuiltinTools,
+    // Nothing can be opened from a browser tab, and an error here would train
+    // the eye to ignore the real one.
+    launch_builtin_tool: () => undefined,
     import_paths: () => fixtureItems,
     import_discovery_candidates: () => fixtureItems,
 

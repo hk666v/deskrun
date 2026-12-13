@@ -16,6 +16,7 @@ import {
   FREQUENT_VIEW_ID,
   RECENT_VIEW_ID,
   isComputedView,
+  isPanelView,
 } from "../lib/views";
 import type {
   DiscoveryCandidate,
@@ -54,6 +55,7 @@ export function useSearch(options: SearchOptions) {
     isFavorite: boolean;
     launchCount: number;
     lastLaunchedAt: string | null;
+    tags: string[];
     entry: SearchIndexEntry;
   }
 
@@ -71,6 +73,7 @@ export function useSearch(options: SearchOptions) {
     return current.map((item) => {
       const alias = item.alias ?? "";
       const note = item.note ?? "";
+      const tags = item.tags ?? [];
       const cached = searchIndexCache.get(item.id);
       if (
         cached &&
@@ -79,7 +82,9 @@ export function useSearch(options: SearchOptions) {
         cached.note === note &&
         cached.isFavorite === item.isFavorite &&
         cached.launchCount === item.launchCount &&
-        cached.lastLaunchedAt === item.lastLaunchedAt
+        cached.lastLaunchedAt === item.lastLaunchedAt &&
+        cached.tags.length === tags.length &&
+        cached.tags.every((tag, index) => tag === tags[index])
       ) {
         return { item, search: cached.entry };
       }
@@ -92,6 +97,7 @@ export function useSearch(options: SearchOptions) {
         isFavorite: item.isFavorite,
         launchCount: item.launchCount,
         lastLaunchedAt: item.lastLaunchedAt,
+        tags: [...tags],
         entry,
       });
       return { item, search: entry };
@@ -109,8 +115,12 @@ export function useSearch(options: SearchOptions) {
     return new Set(subtreeIds(options.groups(), view));
   });
 
+  /// What was typed, without the spaces around it. Tags are matched the way
+  /// every other word is: there is no prefix that changes what the box means.
+  const searchTerm = createMemo(() => options.query().trim());
+
   const visibleItems = createMemo(() => {
-    const term = options.query().trim();
+    const term = searchTerm();
     const view = options.currentGroupId();
 
     // A query is not confined to the view it was typed in. Typing is how the
@@ -126,7 +136,7 @@ export function useSearch(options: SearchOptions) {
     const entries = searchIndex()
       .filter(({ item }) => {
         if (!browsing) {
-          return view !== DISCOVERY_VIEW_ID;
+          return !isPanelView(view);
         }
         if (view === FAVORITES_VIEW_ID) {
           return item.isFavorite;
@@ -137,7 +147,7 @@ export function useSearch(options: SearchOptions) {
         if (view === FREQUENT_VIEW_ID) {
           return hasBeenLaunched(item);
         }
-        if (view === DISCOVERY_VIEW_ID) {
+        if (isPanelView(view)) {
           return false;
         }
         const scoped = visibleGroupIds();
@@ -166,9 +176,8 @@ export function useSearch(options: SearchOptions) {
   /// Offered only when nothing matched, so a real item always wins over a guess
   /// at what the query might mean.
   const queryActions = createMemo(() =>
-    visibleItems().length === 0 &&
-    options.currentGroupId() !== DISCOVERY_VIEW_ID
-      ? buildQueryActions(options.query())
+    visibleItems().length === 0 && !isPanelView(options.currentGroupId())
+      ? buildQueryActions(searchTerm())
       : [],
   );
 
@@ -218,7 +227,7 @@ export function useSearch(options: SearchOptions) {
   const shouldSectionListItems = createMemo(
     () =>
       options.settings().displayMode === "list" &&
-      !options.query().trim() &&
+      searchTerm().length === 0 &&
       !isComputedView(options.currentGroupId()),
   );
 

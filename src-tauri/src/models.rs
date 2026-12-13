@@ -74,6 +74,10 @@ pub struct LaunchItem {
     /// defaulted so items written before scenarios existed still load.
     #[serde(default)]
     pub steps: Vec<LaunchStep>,
+    /// Labels that cut across groups: an item filed under one group can still
+    /// answer to "proxy" or "recon". Defaulted so older items still load.
+    #[serde(default)]
+    pub tags: Vec<String>,
     pub fixed_args: Option<String>,
     #[serde(alias = "runtimeArgsTemplate")]
     pub runtime_args: Option<String>,
@@ -85,6 +89,10 @@ pub struct LaunchItem {
     /// simply do not work without it.
     #[serde(default)]
     pub run_as_admin: bool,
+    /// Ask for a value before launching. The answer fills `{q}` in a template,
+    /// or becomes the runtime arguments when there is no placeholder.
+    #[serde(default)]
+    pub prompt_for_args: bool,
     #[serde(default)]
     pub is_favorite: bool,
     #[serde(default)]
@@ -134,6 +142,9 @@ pub struct Settings {
     /// The look of the launcher: instrument, swiss or fluent. Each one is a set
     /// of tokens in `index.css`, so a theme never reaches into a component.
     pub theme: String,
+    /// Whether the theme follows Windows: the light one while the system is
+    /// light, and the chosen one when it is dark.
+    pub follow_system_theme: bool,
     pub window_width: u32,
     pub window_height: u32,
     pub window_x: Option<i32>,
@@ -361,6 +372,30 @@ pub fn normalized_select_key(value: &str) -> String {
     written.join("+")
 }
 
+/// The tags an item carries: trimmed, empties dropped, and one spelling per
+/// label. Two tags that differ only in case would otherwise both be stored and
+/// both be shown, which reads as a bug rather than as two tags.
+pub fn normalized_tags(tags: Vec<String>) -> Vec<String> {
+    let mut kept: Vec<String> = Vec::new();
+    for tag in tags {
+        let trimmed = tag.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+
+        if kept
+            .iter()
+            .any(|existing| existing.eq_ignore_ascii_case(trimmed))
+        {
+            continue;
+        }
+
+        kept.push(trimmed.to_string());
+    }
+
+    kept
+}
+
 pub fn normalized_ui_scale(scale: f64) -> f64 {
     if !scale.is_finite() {
         return 1.0;
@@ -380,6 +415,7 @@ impl Default for Settings {
             accent: "amber".to_string(),
             density: "comfortable".to_string(),
             theme: DEFAULT_THEME.to_string(),
+            follow_system_theme: false,
             window_width: DEFAULT_WINDOW_WIDTH,
             window_height: DEFAULT_WINDOW_HEIGHT,
             window_x: None,
@@ -422,11 +458,14 @@ pub struct CreateItemPayload {
     pub alias: Option<String>,
     #[serde(default)]
     pub steps: Vec<LaunchStep>,
+    #[serde(default)]
+    pub tags: Vec<String>,
     pub fixed_args: Option<String>,
     pub runtime_args: Option<String>,
     pub working_dir: Option<String>,
     pub keep_open: Option<bool>,
     pub run_as_admin: Option<bool>,
+    pub prompt_for_args: Option<bool>,
     pub group_id: Option<String>,
 }
 
@@ -440,11 +479,13 @@ pub struct UpdateItemPayload {
     pub note: Option<Option<String>>,
     pub alias: Option<Option<String>>,
     pub steps: Option<Vec<LaunchStep>>,
+    pub tags: Option<Vec<String>>,
     pub fixed_args: Option<Option<String>>,
     pub runtime_args: Option<Option<String>>,
     pub working_dir: Option<Option<String>>,
     pub keep_open: Option<bool>,
     pub run_as_admin: Option<bool>,
+    pub prompt_for_args: Option<bool>,
     pub group_id: Option<Option<String>>,
     pub custom_icon_path: Option<String>,
     pub clear_custom_icon: Option<bool>,
@@ -478,6 +519,23 @@ pub struct DiscoveryCandidate {
     pub source: String,
     pub confidence: String,
     pub already_exists: bool,
+}
+
+/// One change applied to many items in a single write. The group is only
+/// touched when `move_to_group` says so, which keeps "ungroup them" and
+/// "leave the group alone" from being the same value.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BulkUpdatePayload {
+    pub item_ids: Vec<String>,
+    #[serde(default)]
+    pub move_to_group: bool,
+    #[serde(default)]
+    pub group_id: Option<String>,
+    #[serde(default)]
+    pub favorite: Option<bool>,
+    #[serde(default)]
+    pub delete: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -540,6 +598,20 @@ mod tests {
         assert_eq!(normalized_accent("chartreuse"), "amber");
         assert_eq!(normalized_density("Compact"), "compact");
         assert_eq!(normalized_density(""), "comfortable");
+    }
+
+    #[test]
+    fn tags_are_trimmed_and_kept_once_per_spelling() {
+        assert_eq!(
+            normalized_tags(vec![
+                " recon ".to_string(),
+                "".to_string(),
+                "Recon".to_string(),
+                "proxy".to_string(),
+            ]),
+            ["recon", "proxy"]
+        );
+        assert!(normalized_tags(Vec::new()).is_empty());
     }
 
     #[test]

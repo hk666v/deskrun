@@ -1,4 +1,5 @@
 mod app_state;
+mod builtin_tools;
 mod commands;
 mod discovery;
 mod hotkey;
@@ -47,7 +48,7 @@ fn run_app() -> Result<()> {
         .setup(|app| {
             let state = app_state::AppState::new(app.handle())?;
 
-            let (hotkey, window_width, window_height, theme) = {
+            let (hotkey, window_width, window_height, theme, follow_system_theme) = {
                 let mut storage = state.lock().map_err(anyhow::Error::msg)?;
                 if let Ok(enabled) = app.autolaunch().is_enabled() {
                     let _ = storage.set_launch_on_startup(enabled);
@@ -58,6 +59,7 @@ fn run_app() -> Result<()> {
                     settings.window_width,
                     settings.window_height,
                     settings.theme.clone(),
+                    settings.follow_system_theme,
                 )
             };
 
@@ -70,7 +72,10 @@ fn run_app() -> Result<()> {
             hotkey::apply_window_size(app.handle(), window_width, window_height)?;
 
             // The Fluent theme's backdrop has to be in place before the window
-            // is first shown, or its first frame is the opaque fallback.
+            // is first shown, or its first frame is the opaque fallback. The
+            // interface is not running yet, so this is the one place that has to
+            // work out which theme is on screen by itself.
+            let theme = theme::effective_theme(&theme, follow_system_theme);
             theme::apply_backdrop(app.handle(), &theme);
 
             app.manage(state);
@@ -100,6 +105,7 @@ fn run_app() -> Result<()> {
             commands::update_item,
             commands::delete_item,
             commands::reorder_items,
+            commands::apply_bulk_action,
             commands::create_group,
             commands::rename_group,
             commands::delete_group,
@@ -107,6 +113,8 @@ fn run_app() -> Result<()> {
             commands::launch_item,
             commands::launch_item_as_admin,
             commands::item_target_gone,
+            commands::list_builtin_tools,
+            commands::launch_builtin_tool,
             commands::duplicate_item,
             commands::toggle_favorite,
             commands::acknowledge_item,
@@ -126,7 +134,8 @@ fn run_app() -> Result<()> {
             commands::set_display_mode,
             commands::set_accent,
             commands::set_theme,
-            commands::window_backdrop_active,
+            commands::set_follow_system_theme,
+            commands::apply_window_backdrop,
             commands::set_density,
             commands::sync_window_size,
             commands::set_config_directory,

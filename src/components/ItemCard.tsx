@@ -30,6 +30,9 @@ interface ItemCardProps {
   item: LaunchItem;
   layout: "grid" | "list";
   active: boolean;
+  /// Picked out for a bulk action. Selection is a different thing from the
+  /// keyboard's cursor, so it is drawn differently.
+  selected?: boolean;
   draggable: boolean;
   subdued?: boolean;
   /** Set while an in-app reorder drag is in flight. */
@@ -47,7 +50,7 @@ interface ItemCardProps {
   /// Position in the list. It is what staggers the arrival animation, capped so
   /// a long list is never still arriving once the user is typing.
   index: number;
-  onClick: () => void;
+  onClick: (event: MouseEvent) => void;
   onSelect: () => void;
   onPreviewHover: (x: number, y: number) => void;
   onPreviewLeave: () => void;
@@ -177,6 +180,22 @@ export function ItemCard(props: ItemCardProps) {
     </Show>
   );
 
+  /// The tags an item carries, a couple at most: they are labels for finding
+  /// things, not the row's subject, and a row of them out-shouts the name.
+  const tagChips = () => (
+    <For each={(props.item.tags ?? []).slice(0, 2)}>
+      {(tag) => (
+        <span
+          class={`shrink-0 rounded-full border border-line px-1.5 py-0.5 text-micro ${
+            props.subdued ? "text-fg-faint" : "text-fg-subtle"
+          }`}
+        >
+          #{tag}
+        </span>
+      )}
+    </For>
+  );
+
   const overlays = () => (
     <>
       {/* Under the content, so the light passes beneath the text instead of
@@ -274,6 +293,8 @@ export function ItemCard(props: ItemCardProps) {
           data-layout="grid"
           aria-haspopup="menu"
           class={`group relative grid min-h-[128px] w-full min-w-0 grid-rows-[auto_minmax(0,1fr)] gap-3 overflow-hidden rounded-sharp border border-transparent bg-raised px-4 py-4 text-left surface-transition inner-highlight hover:-translate-y-0.5 hover:bg-raised-hover ${
+            props.selected ? "ring-2 ring-signal" : ""
+          } ${
             props.active
               ? props.live
                 ? "border-signal-line shadow-select -translate-y-0.5"
@@ -293,7 +314,10 @@ export function ItemCard(props: ItemCardProps) {
                   <Highlighted text={props.item.name} query={props.query} />
                 </div>
               </div>
-              {groupChip()}
+              <div class="flex min-w-0 flex-wrap items-center gap-1">
+                {groupChip()}
+                {tagChips()}
+              </div>
             </div>
           </div>
 
@@ -336,7 +360,9 @@ export function ItemCard(props: ItemCardProps) {
         aria-haspopup="menu"
         class={`group relative grid w-full min-w-0 grid-cols-[40px_minmax(0,1fr)_72px] items-stretch gap-3 row-rule border-b px-4 py-3 text-left surface-transition last:border-b-0 ${
           hasNote() ? "min-h-[72px]" : "min-h-[64px]"
-        } ${props.active ? "" : "hover:bg-fill"} ${stateClass()}`}
+        } ${props.active ? "" : "hover:bg-fill"} ${
+          props.selected ? "bg-signal-soft" : ""
+        } ${stateClass()}`}
         style={{ "--row-delay": rowDelay() }}
       >
         {overlays()}
@@ -365,6 +391,7 @@ export function ItemCard(props: ItemCardProps) {
                 <span class="h-1.5 w-1.5 shrink-0 rounded-full bg-signal" />
               </Show>
               {groupChip()}
+              {tagChips()}
             </div>
 
             <div

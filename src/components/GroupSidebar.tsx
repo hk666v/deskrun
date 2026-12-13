@@ -6,6 +6,7 @@ import {
   FREQUENT_VIEW_ID,
   RECENT_VIEW_ID,
   SYSTEM_VIEWS,
+  TOOLS_VIEW_ID,
 } from "../lib/views";
 import { childrenOf, flattenGroups, type GroupRow } from "../lib/group-tree";
 import { t } from "../lib/i18n";
@@ -685,6 +686,15 @@ function viewIcon(id: string | null) {
       <ViewIcon>
         <circle cx="8" cy="8" r="5.5" />
         <path d="m10.5 5.5-1.4 3.6-3.6 1.4 1.4-3.6z" />
+      </ViewIcon>
+    );
+  }
+
+  if (id === TOOLS_VIEW_ID) {
+    return (
+      <ViewIcon>
+        <rect x="2" y="3" width="12" height="10" rx="1.5" />
+        <path d="M5 6.5 7.5 8 5 9.5M9 10h2.5" />
       </ViewIcon>
     );
   }

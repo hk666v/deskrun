@@ -15,11 +15,13 @@ export interface ItemEditorPayload {
   note?: string | null;
   alias?: string | null;
   steps?: LaunchStep[];
+  tags?: string[];
   fixedArgs?: string | null;
   runtimeArgs?: string | null;
   workingDir?: string | null;
   keepOpen?: boolean;
   runAsAdmin?: boolean;
+  promptForArgs?: boolean;
   groupId: string | null;
   customIconPath?: string;
   clearCustomIcon?: boolean;
@@ -41,12 +43,16 @@ export function ItemEditorDialog(props: ItemEditorDialogProps) {
   const [target, setTarget] = createSignal("");
   const [note, setNote] = createSignal("");
   const [alias, setAlias] = createSignal("");
+  /// Kept as the text the user typed; the split happens on save, so a comma
+  /// being typed does not make a tag appear and disappear mid-word.
+  const [tagsText, setTagsText] = createSignal("");
   const [steps, setSteps] = createSignal<LaunchStep[]>([]);
   const [fixedArgs, setFixedArgs] = createSignal("");
   const [runtimeArgs, setRuntimeArgs] = createSignal("");
   const [workingDir, setWorkingDir] = createSignal("");
   const [keepOpen, setKeepOpen] = createSignal(false);
   const [runAsAdmin, setRunAsAdmin] = createSignal(false);
+  const [promptForArgs, setPromptForArgs] = createSignal(false);
   const [groupId, setGroupId] = createSignal<string | null>(null);
   const [iconMode, setIconMode] = createSignal<"auto" | "custom">("auto");
   const [customIconPath, setCustomIconPath] = createSignal<string>();
@@ -79,6 +85,7 @@ export function ItemEditorDialog(props: ItemEditorDialogProps) {
     );
     setNote(item?.note ?? "");
     setAlias(item?.alias ?? "");
+    setTagsText((item?.tags ?? []).join(", "));
     setSteps(
       item?.steps && item.steps.length > 0
         ? item.steps.map((step) => ({ ...step }))
@@ -91,6 +98,7 @@ export function ItemEditorDialog(props: ItemEditorDialogProps) {
     setWorkingDir(item?.workingDir ?? "");
     setKeepOpen(item?.keepOpen ?? false);
     setRunAsAdmin(item?.runAsAdmin ?? false);
+    setPromptForArgs(item?.promptForArgs ?? false);
     setGroupId(item?.groupId ?? null);
     setIconMode(item?.iconSource === "custom" ? "custom" : "auto");
     setCustomIconPath(undefined);
@@ -117,6 +125,10 @@ export function ItemEditorDialog(props: ItemEditorDialogProps) {
         command: isCommandMode() ? target().trim() : undefined,
         note: note().trim() || null,
         alias: alias().trim() || null,
+        tags: tagsText()
+          .split(",")
+          .map((tag) => tag.trim())
+          .filter((tag) => tag.length > 0),
         steps: isScenarioMode()
           ? usableSteps().map((step) => ({ kind: step.kind, target: step.target.trim() }))
           : undefined,
@@ -125,6 +137,7 @@ export function ItemEditorDialog(props: ItemEditorDialogProps) {
         workingDir: isCommandMode() ? workingDir().trim() || null : undefined,
         keepOpen: isCommandMode() ? keepOpen() : undefined,
         runAsAdmin: runAsAdmin(),
+        promptForArgs: promptForArgs(),
         groupId: groupId(),
         customIconPath: iconMode() === "custom" ? customIconPath() : undefined,
         clearCustomIcon:
@@ -323,6 +336,24 @@ export function ItemEditorDialog(props: ItemEditorDialogProps) {
               </>
             </Show>
 
+            {/* A command or a URL can ask for a value: it fills the q
+                placeholder, or becomes the runtime arguments. */}
+            <Show when={isCommandMode() || props.mode === "create-url" || props.item?.kind === "url"}>
+              <div class="flex items-center justify-between gap-3 rounded-sharp border border-line px-3 py-2 text-label text-fg-muted">
+                <span class="min-w-0">
+                  {t("editor.promptForArgs")}
+                  <span class="mt-0.5 block text-meta text-fg-subtle">
+                    {t("editor.promptForArgsHint")}
+                  </span>
+                </span>
+                <Switch
+                  checked={promptForArgs()}
+                  onChange={setPromptForArgs}
+                  label={t("editor.promptForArgs")}
+                />
+              </div>
+            </Show>
+
             {/* Elevating a browser is meaningless, so URL items are left out. */}
             <Show
               when={
@@ -345,6 +376,16 @@ export function ItemEditorDialog(props: ItemEditorDialogProps) {
                 />
               </div>
             </Show>
+
+            <Field label={t("editor.tags")}>
+              <input
+                value={tagsText()}
+                onInput={(event) => setTagsText(event.currentTarget.value)}
+                class="field-input"
+                placeholder={t("editor.tagsPlaceholder")}
+              />
+              <p class="text-meta text-fg-subtle">{t("editor.tagsHint")}</p>
+            </Field>
 
             <Field label={t("editor.group")}>
               <select

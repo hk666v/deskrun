@@ -48,6 +48,7 @@ const settings: Settings = {
   accent: "amber",
   density: "comfortable",
   theme: "instrument",
+  followSystemTheme: false,
   windowWidth: 760,
   windowHeight: 560,
   followCursorMonitor: true,
@@ -261,5 +262,41 @@ describe("shouldSectionListItems", () => {
     setQuery("");
     setView(FAVORITES_VIEW_ID);
     expect(search.shouldSectionListItems()).toBe(false);
+  });
+});
+
+describe("tags", () => {
+  it("matches a tag as an ordinary word, with no prefix to learn", () => {
+    const { search, setQuery } = harness({
+      items: [
+        item("Alpha", { id: "alpha", tags: ["recon"] }),
+        item("Bravo", { id: "bravo", tags: ["proxy"] }),
+        item("Charlie", { id: "charlie" }),
+      ],
+    });
+
+    setQuery("recon");
+    expect(ids(search.visibleItems())).toEqual(["alpha"]);
+
+    setQuery("proxy");
+    expect(ids(search.visibleItems())).toEqual(["bravo"]);
+
+    // `tag:` is not a filter: it is just text nobody has.
+    setQuery("tag:recon");
+    expect(search.visibleItems()).toEqual([]);
+  });
+
+  it("rebuilds an entry when a tag is added", () => {
+    const { search, setItems, setQuery } = harness({
+      items: [item("Alpha", { id: "alpha" })],
+    });
+
+    setQuery("recon");
+    expect(search.visibleItems()).toEqual([]);
+
+    // The cached index entry has to notice the new label, or the tag would
+    // only start matching after a restart.
+    setItems([item("Alpha", { id: "alpha", tags: ["recon"] })]);
+    expect(ids(search.visibleItems())).toEqual(["alpha"]);
   });
 });

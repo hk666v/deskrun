@@ -10,6 +10,7 @@ import {
   setDisplayMode,
   setFocusSearchKey,
   setFollowCursorMonitor,
+  setFollowSystemTheme,
   setHotkey,
   setLaunchOnStartup,
   setSelectNextKey,
@@ -108,6 +109,8 @@ export function useSettingsCommands(options: SettingsCommandsOptions) {
       change(() => setDensity(value), t("app.settingError")),
     onSetTheme: (value: Settings["theme"]) =>
       change(() => setTheme(value), t("app.themeError")),
+    onToggleFollowSystemTheme: (value: boolean) =>
+      change(() => setFollowSystemTheme(value), t("app.themeError")),
     onSetUiScale: (value: number) =>
       change(
         () => setUiScale(value),

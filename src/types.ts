@@ -20,12 +20,16 @@ export interface LaunchItem {
   alias?: string | null;
   /** The ordered steps a scenario runs; empty for every other kind. */
   steps?: LaunchStep[];
+  /** Labels that cut across groups; the search box matches them like any other word. */
+  tags?: string[];
   fixedArgs: string | null;
   runtimeArgs: string | null;
   workingDir: string | null;
   keepOpen: boolean;
   /** Launch through the shell's `runas` verb so Windows prompts for elevation. */
   runAsAdmin: boolean;
+  /** Ask for a value before launching: it fills `{q}`, or becomes the runtime arguments. */
+  promptForArgs?: boolean;
   isFavorite: boolean;
   launchCount: number;
   lastLaunchedAt: string | null;
@@ -59,6 +63,8 @@ export interface Settings {
    * backdrop behind the window.
    */
   theme: "instrument" | "swiss" | "fluent" | "light";
+  /** Light theme while Windows is light, the chosen theme when it is dark. */
+  followSystemTheme: boolean;
   windowWidth: number;
   windowHeight: number;
   windowX?: number | null;
@@ -82,6 +88,20 @@ export interface ConfigDirectoryInfo {
   currentPath: string;
   defaultPath: string;
   usingCustomPath: boolean;
+}
+
+/// One of the Windows tools the launcher can open without the user adding
+/// anything. Nothing about it is stored or editable.
+export interface BuiltinTool {
+  id: string;
+  /** The English name, used when the interface has no line of its own for it. */
+  name: string;
+  /** The command line the shell runs. */
+  command: string;
+  /** Leaves the console open, for the tools whose point is their output. */
+  keepOpen: boolean;
+  /** Raises the UAC prompt. */
+  runAsAdmin: boolean;
 }
 
 export interface DiscoveryScanOptions {
@@ -123,12 +143,25 @@ export interface CreateItemPayload {
   note?: string | null;
   alias?: string | null;
   steps?: LaunchStep[];
+  tags?: string[];
   fixedArgs?: string | null;
   runtimeArgs?: string | null;
   workingDir?: string | null;
   keepOpen?: boolean;
   runAsAdmin?: boolean;
+  promptForArgs?: boolean;
   groupId?: string | null;
+}
+
+/// One change applied to many items in a single write. The group is only
+/// touched when `moveToGroup` says so, so "ungroup them" and "leave the group
+/// alone" cannot be the same value.
+export interface BulkActionPayload {
+  itemIds: string[];
+  moveToGroup?: boolean;
+  groupId?: string | null;
+  favorite?: boolean;
+  delete?: boolean;
 }
 
 export interface UpdateItemPayload {
@@ -139,11 +172,13 @@ export interface UpdateItemPayload {
   note?: string | null;
   alias?: string | null;
   steps?: LaunchStep[];
+  tags?: string[];
   fixedArgs?: string | null;
   runtimeArgs?: string | null;
   workingDir?: string | null;
   keepOpen?: boolean;
   runAsAdmin?: boolean;
+  promptForArgs?: boolean;
   groupId?: string | null;
   customIconPath?: string;
   clearCustomIcon?: boolean;
