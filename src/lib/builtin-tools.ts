@@ -1,4 +1,5 @@
 import type { BuiltinTool, DriveInfo } from "../types";
+import { caretOwnsKey, type CaretFacts } from "./keyboard-navigation";
 import { t, tOr } from "./i18n";
 
 /// The name a tool is drawn with: the interface's own line for it when it has
@@ -117,6 +118,77 @@ export function formatBytes(bytes: number): string {
 
   const decimals = unit === 0 || value >= 100 ? 0 : value >= 10 ? 1 : 2;
   return `${Number(value.toFixed(decimals))} ${units[unit]}`;
+}
+
+/// What the panel's filter field knows about a key.
+export interface PanelKeyFacts {
+  key: string;
+  shiftKey: boolean;
+  ctrlKey: boolean;
+  altKey: boolean;
+  metaKey: boolean;
+  /// The filter's caret, when the key came from the field.
+  caret: CaretFacts | null;
+  /// How many columns the grid has right now.
+  columns: number;
+  /// Where the highlight is, and how many rows there are.
+  highlight: number;
+  count: number;
+  /// Whether the filter has text in it.
+  hasFilter: boolean;
+}
+
+export type PanelKeyAction =
+  /// The field, or the browser, keeps the key.
+  | { type: "ignore" }
+  | { type: "move"; delta: number }
+  /// Hands the keyboard back to the column.
+  | { type: "leave" }
+  | { type: "clear-filter" }
+  | { type: "open" };
+
+/// The keyboard contract of the System panel, decided without a DOM so it can be
+/// tested. The panel only answers while it has the keyboard: walking the views
+/// onto it leaves the arrows with the column.
+export function decidePanelKey(facts: PanelKeyFacts): PanelKeyAction {
+  if (facts.key === "Enter") {
+    return { type: "open" };
+  }
+  // Escape gives the filter back first and the keyboard second, so a mis-typed
+  // word costs one key rather than a whole view change.
+  if (facts.key === "Escape") {
+    return facts.hasFilter ? { type: "clear-filter" } : { type: "leave" };
+  }
+
+  // Tab is the same walk as down and Shift+Tab as up, as it is everywhere else
+  // in the launcher, with the caret kept in the filter so the next thing typed
+  // still narrows the list.
+  if (facts.key === "Tab" && !facts.ctrlKey && !facts.altKey && !facts.metaKey) {
+    return { type: "move", delta: facts.shiftKey ? -1 : 1 };
+  }
+
+  if (facts.key === "ArrowLeft" || facts.key === "ArrowRight") {
+    const direction = facts.key === "ArrowRight" ? "right" : "left";
+    // The caret keeps the key while there is text on that side of it.
+    if (caretOwnsKey(facts.caret, direction)) {
+      return { type: "ignore" };
+    }
+    // Nothing to the left of the first column, so left leaves for the column —
+    // the way it does from the results pane.
+    if (direction === "left" && isFirstColumn(facts.highlight, facts.columns)) {
+      return { type: "leave" };
+    }
+    return { type: "move", delta: direction === "left" ? -1 : 1 };
+  }
+
+  const step = arrowStep(facts.key, facts.columns);
+  return step === null ? { type: "ignore" } : { type: "move", delta: step };
+}
+
+/// Whether the highlight sits in the leftmost column.
+export function isFirstColumn(highlight: number, columns: number): boolean {
+  const row = Math.max(1, Math.trunc(columns) || 1);
+  return highlight % row === 0;
 }
 
 /// How far an arrow key moves through a grid of `columns` columns: left and

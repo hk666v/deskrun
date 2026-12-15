@@ -419,13 +419,20 @@ function App() {
 
   /// Where the caret goes when nothing else wants it. The tools panel has a
   /// field of its own and the launcher's search box has nothing to search while
-  /// it is open, so the panel keeps the keyboard.
+  /// it is open, so the panel keeps the keyboard — but only when it already had
+  /// it. Walked onto from the column, it has not.
   const focusHome = () => {
-    if (currentGroupId() === TOOLS_VIEW_ID) {
+    if (currentGroupId() === TOOLS_VIEW_ID && pane() === "results") {
       setToolsFocusTick((tick) => tick + 1);
       return;
     }
     searchInput?.focus();
+  };
+
+  /// Hands the keyboard back to the column, and the caret to the search box.
+  const leaveToolsPanel = () => {
+    setPane("groups");
+    focusSearch();
   };
 
   const notify = (message: string) => {
@@ -1278,6 +1285,13 @@ function App() {
             live={pane() === "groups"}
             onSelect={(groupId) => {
               setCurrentGroupId(groupId);
+              // The tools panel has a field of its own, and a click is a
+              // decision to work there, so it takes the keyboard.
+              if (groupId === TOOLS_VIEW_ID) {
+                setPane("results");
+                setToolsFocusTick((tick) => tick + 1);
+                return;
+              }
               // Clicking the column is a statement about where the user is
               // working, so the arrow keys follow them there — and the caret
               // stays in the field they type into.
@@ -1479,10 +1493,12 @@ function App() {
                 platform={platform()}
                 loading={toolsLoading()}
                 error={toolsError()}
+                active={pane() === "results"}
                 focusTick={toolsFocusTick()}
                 onLaunch={openBuiltinTool}
                 onOpenDrive={handleOpenDrive}
-                onFocusSearch={focusSearch}
+                onEnter={() => setPane("results")}
+                onLeave={leaveToolsPanel}
               />
             </Show>
           </Show>

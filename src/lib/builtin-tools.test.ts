@@ -2,11 +2,14 @@ import { describe, expect, it } from "vitest";
 import {
   arrowStep,
   buildPanelRows,
+  decidePanelKey,
   driveLabel,
   filterRows,
   formatBytes,
   gridColumnCount,
+  isFirstColumn,
   steppedHighlight,
+  type PanelKeyFacts,
 } from "./builtin-tools";
 import type { BuiltinTool, DriveInfo } from "../types";
 
@@ -134,6 +137,126 @@ describe("formatBytes", () => {
     expect(formatBytes(1024 * 1.25)).toBe("1.25 KB");
     expect(formatBytes(1024 * 12.5)).toBe("12.5 KB");
     expect(formatBytes(1024 * 125.5)).toBe("126 KB");
+  });
+});
+
+function facts(overrides: Partial<PanelKeyFacts> = {}): PanelKeyFacts {
+  return {
+    key: "",
+    shiftKey: false,
+    ctrlKey: false,
+    altKey: false,
+    metaKey: false,
+    caret: { start: 0, end: 0, length: 0 },
+    columns: 3,
+    highlight: 0,
+    count: 7,
+    hasFilter: false,
+    ...overrides,
+  };
+}
+
+describe("decidePanelKey", () => {
+  it("opens the highlighted row on Enter", () => {
+    expect(decidePanelKey(facts({ key: "Enter" }))).toEqual({ type: "open" });
+  });
+
+  it("gives the filter back before it gives the keyboard back", () => {
+    expect(decidePanelKey(facts({ key: "Escape", hasFilter: true }))).toEqual({
+      type: "clear-filter",
+    });
+    expect(decidePanelKey(facts({ key: "Escape" }))).toEqual({ type: "leave" });
+  });
+
+  it("walks with Tab and Shift+Tab, as the rest of the launcher does", () => {
+    expect(decidePanelKey(facts({ key: "Tab" }))).toEqual({ type: "move", delta: 1 });
+    expect(decidePanelKey(facts({ key: "Tab", shiftKey: true }))).toEqual({
+      type: "move",
+      delta: -1,
+    });
+    // A Tab with a modifier is the browser's, not the panel's.
+    expect(decidePanelKey(facts({ key: "Tab", ctrlKey: true }))).toEqual({ type: "ignore" });
+  });
+
+  it("jumps a whole row with up and down", () => {
+    expect(decidePanelKey(facts({ key: "ArrowDown" }))).toEqual({ type: "move", delta: 3 });
+    expect(decidePanelKey(facts({ key: "ArrowUp" }))).toEqual({ type: "move", delta: -3 });
+  });
+
+  it("lets the caret keep an arrow while it has text to move over", () => {
+    const middle = { start: 1, end: 1, length: 3 };
+    expect(decidePanelKey(facts({ key: "ArrowLeft", caret: middle, highlight: 1 }))).toEqual({
+      type: "ignore",
+    });
+    expect(decidePanelKey(facts({ key: "ArrowRight", caret: middle, highlight: 1 }))).toEqual({
+      type: "ignore",
+    });
+    // A selection is up, so the key is the caret's either way.
+    expect(
+      decidePanelKey(facts({ key: "ArrowLeft", caret: { start: 1, end: 3, length: 3 } })),
+    ).toEqual({ type: "ignore" });
+  });
+
+  it("walks along the row once the caret is at that end of the filter", () => {
+    const atStart = { start: 0, end: 0, length: 3 };
+    const atEnd = { start: 3, end: 3, length: 3 };
+    // At the start there is nothing to the left of the caret, so left is the
+    // panel's — and right is still the caret's.
+    expect(decidePanelKey(facts({ key: "ArrowLeft", caret: atStart, highlight: 2 }))).toEqual({
+      type: "move",
+      delta: -1,
+    });
+    expect(decidePanelKey(facts({ key: "ArrowRight", caret: atStart, highlight: 2 }))).toEqual({
+      type: "ignore",
+    });
+    // At the end it is the other way round.
+    expect(decidePanelKey(facts({ key: "ArrowRight", caret: atEnd, highlight: 1 }))).toEqual({
+      type: "move",
+      delta: 1,
+    });
+    expect(decidePanelKey(facts({ key: "ArrowLeft", caret: atEnd, highlight: 1 }))).toEqual({
+      type: "ignore",
+    });
+    // An empty filter owns neither.
+    expect(decidePanelKey(facts({ key: "ArrowRight", highlight: 1 }))).toEqual({
+      type: "move",
+      delta: 1,
+    });
+  });
+
+  it("leaves for the column on a left arrow from the first column", () => {
+    expect(decidePanelKey(facts({ key: "ArrowLeft", highlight: 0 }))).toEqual({ type: "leave" });
+    expect(decidePanelKey(facts({ key: "ArrowLeft", highlight: 3 }))).toEqual({ type: "leave" });
+    // Not from anywhere else, whatever the filter holds.
+    expect(decidePanelKey(facts({ key: "ArrowLeft", highlight: 1 }))).toEqual({
+      type: "move",
+      delta: -1,
+    });
+    expect(decidePanelKey(facts({ key: "ArrowLeft", highlight: 4, hasFilter: true }))).toEqual({
+      type: "move",
+      delta: -1,
+    });
+  });
+
+  it("ignores a key that is not its own", () => {
+    expect(decidePanelKey(facts({ key: "a" }))).toEqual({ type: "ignore" });
+    expect(decidePanelKey(facts({ key: "F5" }))).toEqual({ type: "ignore" });
+  });
+});
+
+describe("isFirstColumn", () => {
+  it("is the leftmost column of each row", () => {
+    expect(isFirstColumn(0, 3)).toBe(true);
+    expect(isFirstColumn(3, 3)).toBe(true);
+    expect(isFirstColumn(6, 3)).toBe(true);
+    expect(isFirstColumn(1, 3)).toBe(false);
+    expect(isFirstColumn(5, 3)).toBe(false);
+  });
+
+  it("reads a grid that is not laid out as a single column, where every row is the first", () => {
+    expect(isFirstColumn(0, 0)).toBe(true);
+    expect(isFirstColumn(2, Number.NaN)).toBe(true);
+    expect(isFirstColumn(2, 1)).toBe(true);
   });
 });
 

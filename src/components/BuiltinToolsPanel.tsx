@@ -1,13 +1,14 @@
 import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
 import type { BuiltinTool, DriveInfo, PlatformInfo } from "../types";
 import {
-  arrowStep,
   buildPanelRows,
+  decidePanelKey,
   filterRows,
   gridColumnCount,
   steppedHighlight,
   type PanelRow,
 } from "../lib/builtin-tools";
+import type { CaretFacts } from "../lib/keyboard-navigation";
 import { t } from "../lib/i18n";
 
 interface BuiltinToolsPanelProps {
@@ -18,22 +19,28 @@ interface BuiltinToolsPanelProps {
   platform: PlatformInfo;
   loading: boolean;
   error: string;
+  /// Whether the panel has the keyboard. Walking the views onto it does not
+  /// hand it over: the arrows stay with the column until the user goes in.
+  active: boolean;
   /// A counter the app bumps when the keyboard has to come back here: the window
   /// was summoned again, or an overlay closed over the panel.
   focusTick: number;
   onLaunch: (tool: BuiltinTool) => void;
   onOpenDrive: (drive: DriveInfo) => void;
-  /// Puts the caret back in the launcher's own search field, which is where the
-  /// keyboard goes when this panel is done with it.
-  onFocusSearch: () => void;
+  /// The user went into the panel: a click on it, or the key that enters the
+  /// results pane.
+  onEnter: () => void;
+  /// The user left the panel. The column takes the keyboard back, and with it
+  /// the caret in the launcher's own search field.
+  onLeave: () => void;
 }
 
 /// The drives and the platform tools the launcher can open on its own.
 ///
-/// Its own list, its own filter and its own keys: the launcher's search field
-/// has nothing to search while this view is open, so the panel takes the
-/// keyboard rather than leaving the arrows and Enter to a results pane that is
-/// not on screen.
+/// Its own list, its own filter and its own keys — but only while it has the
+/// keyboard. The launcher's search field has nothing to search while this view
+/// is open, and a results pane is not on screen, so there is nothing for the
+/// arrows to do here until the user goes in.
 export function BuiltinToolsPanel(props: BuiltinToolsPanelProps) {
   const [filter, setFilter] = createSignal("");
   const [highlight, setHighlight] = createSignal(0);
@@ -53,12 +60,25 @@ export function BuiltinToolsPanel(props: BuiltinToolsPanelProps) {
     setHighlight(0);
   });
 
-  // A tick after the view opens or the app asks for it, not during it: the
-  // sidebar's click handler and the summon listener both move the focus, and
-  // this panel has to be the one that keeps it.
+  // The filter takes the caret when the panel is entered, and again whenever
+  // the app says the keyboard has come back. Merely being walked onto is not
+  // entering: the arrows are still walking the views then.
+  let wasActive = false;
+  let lastTick = props.focusTick;
+
   createEffect(() => {
-    props.focusTick;
-    window.setTimeout(() => filterInput?.focus(), 0);
+    const isActive = props.active;
+    const tick = props.focusTick;
+    const entered = isActive && !wasActive;
+    const asked = tick !== lastTick;
+    wasActive = isActive;
+    lastTick = tick;
+
+    if (entered || (isActive && asked)) {
+      // A tick later, not now: whatever else has just moved the focus — the
+      // sidebar's click handler, the summon listener — has to be done first.
+      window.setTimeout(() => filterInput?.focus(), 0);
+    }
   });
 
   // The arrows can walk past the fold of a list taller than the panel.
@@ -72,6 +92,18 @@ export function BuiltinToolsPanel(props: BuiltinToolsPanelProps) {
 
   const move = (delta: number) =>
     setHighlight((current) => steppedHighlight(current, rows().length, delta));
+
+  const caret = (): CaretFacts | null =>
+    filterInput
+      ? {
+          start: filterInput.selectionStart ?? 0,
+          end: filterInput.selectionEnd ?? 0,
+          length: filterInput.value.length,
+        }
+      : null;
+
+  const columns = () =>
+    list ? gridColumnCount(getComputedStyle(list).gridTemplateColumns) : 1;
 
   const open = (row: PanelRow) => {
     if (row.kind === "drive") {
@@ -100,7 +132,16 @@ export function BuiltinToolsPanel(props: BuiltinToolsPanelProps) {
   };
 
   return (
-    <div class="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-panel bg-surface p-3 inner-highlight">
+    <div
+      // A click anywhere in the panel is a decision to work here, so it takes
+      // the keyboard even when the column had it.
+      onMouseDown={() => {
+        if (!props.active) {
+          props.onEnter();
+        }
+      }}
+      class="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-panel bg-surface p-3 inner-highlight"
+    >
       <div class="flex shrink-0 items-baseline justify-between gap-3 px-1">
         <h2 class="text-title font-semibold text-fg">{t("tools.title")}</h2>
         <p class="min-w-0 truncate text-meta text-fg-subtle">
@@ -118,27 +159,35 @@ export function BuiltinToolsPanel(props: BuiltinToolsPanelProps) {
         value={filter()}
         onInput={(event) => setFilter(event.currentTarget.value)}
         onKeyDown={(event) => {
-          // The columns are whatever the panel is wide enough for right now, so
-          // up and down jump a rendered row rather than a guessed one.
-          const step = arrowStep(
-            event.key,
-            list ? gridColumnCount(getComputedStyle(list).gridTemplateColumns) : 1,
-          );
-          if (step !== null) {
-            event.preventDefault();
-            move(step);
-          } else if (event.key === "Enter") {
-            event.preventDefault();
+          // The decision is made without the DOM in `decidePanelKey`; this only
+          // turns it into state. The columns are whatever the panel is wide
+          // enough for right now, so up and down jump a rendered row.
+          const action = decidePanelKey({
+            key: event.key,
+            shiftKey: event.shiftKey,
+            ctrlKey: event.ctrlKey,
+            altKey: event.altKey,
+            metaKey: event.metaKey,
+            caret: caret(),
+            columns: columns(),
+            highlight: highlight(),
+            count: rows().length,
+            hasFilter: filter().length > 0,
+          });
+
+          if (action.type === "ignore") {
+            return;
+          }
+
+          event.preventDefault();
+          if (action.type === "move") {
+            move(action.delta);
+          } else if (action.type === "open") {
             openHighlighted();
-          } else if (event.key === "Escape") {
-            event.preventDefault();
-            // Escape gives the filter back first and the keyboard second, so a
-            // mis-typed word costs one key rather than a whole view change.
-            if (filter().length > 0) {
-              setFilter("");
-            } else {
-              props.onFocusSearch();
-            }
+          } else if (action.type === "clear-filter") {
+            setFilter("");
+          } else {
+            props.onLeave();
           }
         }}
         placeholder={t("tools.filterPlaceholder")}
@@ -177,7 +226,9 @@ export function BuiltinToolsPanel(props: BuiltinToolsPanelProps) {
                 }}
                 onMouseEnter={() => setHighlight(index())}
                 class={`flex min-w-0 flex-col gap-1 rounded-sharp border px-3 py-2 text-left surface-transition ${
-                  index() === highlight()
+                  // No highlight while the column has the keyboard: nothing here
+                  // is selected then, and a lit row would say otherwise.
+                  props.active && index() === highlight()
                     ? "border-signal-line bg-signal-soft"
                     : "border-line bg-raised hover:bg-raised-hover"
                 }`}
@@ -211,7 +262,9 @@ export function BuiltinToolsPanel(props: BuiltinToolsPanelProps) {
         </Show>
       </div>
 
-      <p class="mt-2 shrink-0 px-1 text-meta text-fg-faint">{t("tools.hint")}</p>
+      <p class="mt-2 shrink-0 px-1 text-meta text-fg-faint">
+        {props.active ? t("tools.hint") : t("tools.enterHint")}
+      </p>
     </div>
   );
 }
