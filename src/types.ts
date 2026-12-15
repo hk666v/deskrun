@@ -118,6 +118,22 @@ export interface BuiltinTool {
   runAsAdmin: boolean;
 }
 
+/// One drive, or one mounted volume, that is ready to be opened right now.
+/// The list is read again every time it is shown, so it is never cached.
+export interface DriveInfo {
+  /** How the drive is named when opened: `D:` on Windows, the mount point on Linux. */
+  id: string;
+  /** The path handed to the file manager. */
+  path: string;
+  /** The volume label, empty when the volume has none. */
+  label: string;
+  /** `fixed`, `removable`, `network`, `optical` or `unknown`. */
+  kind: string;
+  /** Free and total bytes, or null when they were not asked for — a network share's size is not. */
+  freeBytes: number | null;
+  totalBytes: number | null;
+}
+
 export interface DiscoveryScanOptions {
   startMenu: boolean;
   desktop: boolean;

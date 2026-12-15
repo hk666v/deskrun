@@ -1,45 +1,139 @@
 import { describe, expect, it } from "vitest";
-import { arrowStep, filterTools, gridColumnCount, steppedHighlight } from "./builtin-tools";
-import type { BuiltinTool } from "../types";
+import {
+  arrowStep,
+  buildPanelRows,
+  driveLabel,
+  filterRows,
+  formatBytes,
+  gridColumnCount,
+  steppedHighlight,
+} from "./builtin-tools";
+import type { BuiltinTool, DriveInfo } from "../types";
 
-function tool(id: string, name: string, command: string): BuiltinTool {
-  return { id, name, command, keepOpen: false, runAsAdmin: false };
+function tool(id: string, name: string, command: string, runAsAdmin = false): BuiltinTool {
+  return { id, name, command, keepOpen: false, runAsAdmin };
+}
+
+function drive(
+  id: string,
+  overrides: Partial<DriveInfo> = {},
+): DriveInfo {
+  return {
+    id,
+    path: `${id}\\`,
+    label: "",
+    kind: "fixed",
+    freeBytes: null,
+    totalBytes: null,
+    ...overrides,
+  };
 }
 
 const tools = [
   tool("taskmgr", "Task Manager", "taskmgr"),
-  tool("devmgmt", "Device Manager", "mmc devmgmt.msc"),
+  tool("devmgmt", "Device Manager", "mmc devmgmt.msc", true),
   tool("ipconfig", "IP Configuration", "ipconfig /all"),
 ];
 
-describe("filterTools", () => {
-  it("keeps every tool for an empty or blank filter", () => {
-    expect(filterTools(tools, "")).toHaveLength(3);
-    expect(filterTools(tools, "   ")).toHaveLength(3);
+describe("buildPanelRows", () => {
+  it("puts the drives before the tools", () => {
+    const rows = buildPanelRows([drive("D:")], tools);
+    expect(rows.map((row) => row.kind)).toEqual(["drive", "tool", "tool", "tool"]);
+    expect(rows[0].id).toBe("drive:D:");
+    expect(rows[1].id).toBe("tool:taskmgr");
   });
 
-  it("matches the command as well as the name", () => {
-    expect(filterTools(tools, "devmgmt").map((entry) => entry.id)).toEqual(["devmgmt"]);
-    expect(filterTools(tools, "mmc").map((entry) => entry.id)).toEqual(["devmgmt"]);
+  it("is only tools when there is no drive", () => {
+    expect(buildPanelRows([], tools).every((row) => row.kind === "tool")).toBe(true);
   });
 
-  it("matches the localised name when one is given", () => {
-    const label = (entry: BuiltinTool) => (entry.id === "taskmgr" ? "任务管理器" : entry.name);
-    expect(filterTools(tools, "任务", label).map((entry) => entry.id)).toEqual(["taskmgr"]);
-    // The backend's English name still finds it.
-    expect(filterTools(tools, "task manager", label).map((entry) => entry.id)).toEqual(["taskmgr"]);
+  it("names a drive by its letter and its volume label", () => {
+    expect(driveLabel(drive("D:", { label: "数据" }))).toBe("D: 数据");
+    expect(driveLabel(drive("D:"))).toBe("D:");
+    // A label that is only spaces is no label.
+    expect(driveLabel(drive("D:", { label: "   " }))).toBe("D:");
+  });
+
+  it("gives a drive its size, and a share no size at all", () => {
+    const [withSize, share] = buildPanelRows(
+      [
+        drive("D:", { freeBytes: 120 * 1024 ** 3, totalBytes: 931 * 1024 ** 3 }),
+        drive("Z:", { kind: "network", label: "share" }),
+      ],
+      [],
+    );
+    expect(withSize.detail).toBe("120 GB free of 931 GB");
+    expect(withSize.badge).toBe("");
+    expect(share.detail).toBe("");
+    expect(share.badge).toBe("Network");
+  });
+
+  it("marks the drives that are not the machine's own", () => {
+    const rows = buildPanelRows(
+      [drive("E:", { kind: "removable" }), drive("F:", { kind: "optical" })],
+      [],
+    );
+    expect(rows.map((row) => row.badge)).toEqual(["Removable", "Optical"]);
+  });
+
+  it("gives a tool its command and says when it needs an administrator", () => {
+    const rows = buildPanelRows([], tools);
+    expect(rows[0].detail).toBe("taskmgr");
+    expect(rows[0].badge).toBe("");
+    expect(rows[1].badge).toBe("Administrator");
+  });
+});
+
+describe("filterRows", () => {
+  const rows = buildPanelRows([drive("D:", { label: "数据" })], tools);
+
+  it("keeps every row for an empty or blank filter", () => {
+    expect(filterRows(rows, "")).toHaveLength(4);
+    expect(filterRows(rows, "   ")).toHaveLength(4);
+  });
+
+  it("matches a tool's command as well as its name", () => {
+    expect(filterRows(rows, "devmgmt").map((row) => row.id)).toEqual(["tool:devmgmt"]);
+    expect(filterRows(rows, "mmc").map((row) => row.id)).toEqual(["tool:devmgmt"]);
+  });
+
+  it("matches a drive by its letter, its label or its path", () => {
+    expect(filterRows(rows, "d:").map((row) => row.id)).toEqual(["drive:D:"]);
+    expect(filterRows(rows, "数据").map((row) => row.id)).toEqual(["drive:D:"]);
+    expect(filterRows(rows, "数据").map((row) => row.id)).not.toContain("tool:taskmgr");
   });
 
   it("ignores case and the spaces around what was typed", () => {
     // The spaces around a term are dropped; the ones inside it are part of it.
-    expect(filterTools(tools, "  IP  ").map((entry) => entry.id)).toEqual(["ipconfig"]);
-    expect(filterTools(tools, "i p").map((entry) => entry.id)).toEqual([]);
-    expect(filterTools(tools, " ipconfig ").map((entry) => entry.id)).toEqual(["ipconfig"]);
-    expect(filterTools(tools, "TASKMGR").map((entry) => entry.id)).toEqual(["taskmgr"]);
+    expect(filterRows(rows, "  IP  ").map((row) => row.id)).toEqual(["tool:ipconfig"]);
+    expect(filterRows(rows, "i p")).toEqual([]);
+    expect(filterRows(rows, " ipconfig ").map((row) => row.id)).toEqual(["tool:ipconfig"]);
+    expect(filterRows(rows, "TASKMGR").map((row) => row.id)).toEqual(["tool:taskmgr"]);
   });
 
-  it("answers with nothing for a term no tool has", () => {
-    expect(filterTools(tools, "shutdown")).toEqual([]);
+  it("answers with nothing for a term nothing has", () => {
+    expect(filterRows(rows, "shutdown")).toEqual([]);
+  });
+
+  it("is not a filter language: tag: is just text nobody has", () => {
+    expect(filterRows(rows, "tag:recon")).toEqual([]);
+  });
+});
+
+describe("formatBytes", () => {
+  it("uses the largest unit that keeps the number readable", () => {
+    expect(formatBytes(0)).toBe("0 B");
+    expect(formatBytes(1023)).toBe("1023 B");
+    expect(formatBytes(1024)).toBe("1 KB");
+    expect(formatBytes(1536)).toBe("1.5 KB");
+    expect(formatBytes(120 * 1024 ** 3)).toBe("120 GB");
+    expect(formatBytes(1.5 * 1024 ** 4)).toBe("1.5 TB");
+  });
+
+  it("keeps two decimals only where they say something", () => {
+    expect(formatBytes(1024 * 1.25)).toBe("1.25 KB");
+    expect(formatBytes(1024 * 12.5)).toBe("12.5 KB");
+    expect(formatBytes(1024 * 125.5)).toBe("126 KB");
   });
 });
 

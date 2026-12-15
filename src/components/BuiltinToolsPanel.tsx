@@ -1,16 +1,20 @@
 import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
-import type { BuiltinTool, PlatformInfo } from "../types";
+import type { BuiltinTool, DriveInfo, PlatformInfo } from "../types";
 import {
   arrowStep,
-  filterTools,
+  buildPanelRows,
+  filterRows,
   gridColumnCount,
   steppedHighlight,
-  toolLabel,
+  type PanelRow,
 } from "../lib/builtin-tools";
 import { t } from "../lib/i18n";
 
 interface BuiltinToolsPanelProps {
   tools: BuiltinTool[];
+  /// The drives that are ready right now. The app reads them again every time
+  /// this view is opened, so a drive plugged in since the last visit is here.
+  drives: DriveInfo[];
   platform: PlatformInfo;
   loading: boolean;
   error: string;
@@ -18,12 +22,13 @@ interface BuiltinToolsPanelProps {
   /// was summoned again, or an overlay closed over the panel.
   focusTick: number;
   onLaunch: (tool: BuiltinTool) => void;
+  onOpenDrive: (drive: DriveInfo) => void;
   /// Puts the caret back in the launcher's own search field, which is where the
   /// keyboard goes when this panel is done with it.
   onFocusSearch: () => void;
 }
 
-/// The platform tools the launcher can open on its own.
+/// The drives and the platform tools the launcher can open on its own.
 ///
 /// Its own list, its own filter and its own keys: the launcher's search field
 /// has nothing to search while this view is open, so the panel takes the
@@ -35,13 +40,16 @@ export function BuiltinToolsPanel(props: BuiltinToolsPanelProps) {
   let filterInput: HTMLInputElement | undefined;
   let list: HTMLDivElement | undefined;
 
-  const visible = createMemo(() => filterTools(props.tools, filter()));
+  // One list of rows, drives first. The groups are drawn from the kind of each
+  // row, so the arrows walk straight across the boundary between them.
+  const rows = createMemo(() => filterRows(buildPanelRows(props.drives, props.tools), filter()));
+  const hasDrives = createMemo(() => rows().some((row) => row.kind === "drive"));
 
   // A filter that changes the list puts the highlight back on the first row: the
   // one it was on may not be there any more, and Enter would otherwise open
   // whatever happened to slide into that position.
   createEffect(() => {
-    visible();
+    rows();
     setHighlight(0);
   });
 
@@ -56,21 +64,33 @@ export function BuiltinToolsPanel(props: BuiltinToolsPanelProps) {
   // The arrows can walk past the fold of a list taller than the panel.
   createEffect(() => {
     const index = highlight();
-    visible();
+    rows();
     list
-      ?.querySelector(`[data-tool-index="${index}"]`)
+      ?.querySelector(`[data-panel-index="${index}"]`)
       ?.scrollIntoView({ block: "nearest" });
   });
 
   const move = (delta: number) =>
-    setHighlight((current) => steppedHighlight(current, visible().length, delta));
+    setHighlight((current) => steppedHighlight(current, rows().length, delta));
 
-  const launchHighlighted = () => {
-    const tool = visible()[highlight()];
-    if (tool) {
-      props.onLaunch(tool);
+  const open = (row: PanelRow) => {
+    if (row.kind === "drive") {
+      props.onOpenDrive(row.drive);
+    } else {
+      props.onLaunch(row.tool);
     }
   };
+
+  const openHighlighted = () => {
+    const row = rows()[highlight()];
+    if (row) {
+      open(row);
+    }
+  };
+
+  /// Whether this row is the first of its group, which is where a heading goes.
+  const startsGroup = (index: number, kind: PanelRow["kind"]) =>
+    index === 0 || rows()[index - 1].kind !== kind;
 
   const emptyMessage = () => {
     if (props.loading) {
@@ -109,7 +129,7 @@ export function BuiltinToolsPanel(props: BuiltinToolsPanelProps) {
             move(step);
           } else if (event.key === "Enter") {
             event.preventDefault();
-            launchHighlighted();
+            openHighlighted();
           } else if (event.key === "Escape") {
             event.preventDefault();
             // Escape gives the filter back first and the keyboard second, so a
@@ -134,40 +154,57 @@ export function BuiltinToolsPanel(props: BuiltinToolsPanelProps) {
         ref={list}
         class="mt-3 grid min-h-0 flex-1 grid-cols-[repeat(auto-fill,minmax(210px,1fr))] content-start gap-2 overflow-y-auto overscroll-contain px-0.5 pb-1"
       >
-        <For each={visible()}>
-          {(tool, index) => (
-            <button
-              type="button"
-              data-tool-index={index()}
-              onClick={() => {
-                props.onLaunch(tool);
-                // The keyboard stays with the panel: a launch that leaves the
-                // window open should not leave the arrows behind with it.
-                filterInput?.focus();
-              }}
-              onMouseEnter={() => setHighlight(index())}
-              class={`flex min-w-0 flex-col gap-1 rounded-sharp border px-3 py-2 text-left surface-transition ${
-                index() === highlight()
-                  ? "border-signal-line bg-signal-soft"
-                  : "border-line bg-raised hover:bg-raised-hover"
-              }`}
-            >
-              <span class="flex min-w-0 items-center gap-2">
-                <span class="min-w-0 flex-1 truncate text-label text-fg">
-                  {toolLabel(tool)}
+        <For each={rows()}>
+          {(row, index) => (
+            <>
+              {/* A heading where a group starts. It is not a row: the arrows
+                  walk past it, and the tools only get one when there are
+                  drives above them to be told apart from. */}
+              <Show when={startsGroup(index(), row.kind) && (row.kind === "drive" || hasDrives())}>
+                <p class="col-span-full px-1 pt-1 text-meta font-semibold tracking-[0.12em] text-fg-muted uppercase">
+                  {row.kind === "drive" ? t("drives.title") : t("tools.group")}
+                </p>
+              </Show>
+
+              <button
+                type="button"
+                data-panel-index={index()}
+                onClick={() => {
+                  open(row);
+                  // The keyboard stays with the panel: a launch that leaves the
+                  // window open should not leave the arrows behind with it.
+                  filterInput?.focus();
+                }}
+                onMouseEnter={() => setHighlight(index())}
+                class={`flex min-w-0 flex-col gap-1 rounded-sharp border px-3 py-2 text-left surface-transition ${
+                  index() === highlight()
+                    ? "border-signal-line bg-signal-soft"
+                    : "border-line bg-raised hover:bg-raised-hover"
+                }`}
+              >
+                <span class="flex min-w-0 items-center gap-2">
+                  <span class="min-w-0 flex-1 truncate text-label text-fg">{row.title}</span>
+                  <Show when={row.badge}>
+                    <span class="shrink-0 rounded-full bg-fill px-1.5 text-meta text-fg-subtle">
+                      {row.badge}
+                    </span>
+                  </Show>
                 </span>
-                <Show when={tool.runAsAdmin}>
-                  <span class="shrink-0 rounded-full bg-fill px-1.5 text-meta text-fg-subtle">
-                    {t("tools.admin")}
+                <Show when={row.detail}>
+                  <span
+                    class={`truncate text-meta text-fg-faint ${
+                      row.kind === "tool" ? "font-mono" : ""
+                    }`}
+                  >
+                    {row.detail}
                   </span>
                 </Show>
-              </span>
-              <span class="truncate font-mono text-meta text-fg-faint">{tool.command}</span>
-            </button>
+              </button>
+            </>
           )}
         </For>
 
-        <Show when={visible().length === 0}>
+        <Show when={rows().length === 0}>
           <p class="col-span-full px-1 py-6 text-center text-label text-fg-subtle">
             {emptyMessage()}
           </p>

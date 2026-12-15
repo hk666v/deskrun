@@ -6,6 +6,7 @@ import type {
   CreateItemPayload,
   DiscoveryCandidate,
   DiscoveryScanOptions,
+  DriveInfo,
   Group,
   LaunchItem,
   Settings,
@@ -83,6 +84,18 @@ export function listBuiltinTools() {
 /// for elevation, and a refusal comes back as an error.
 export function launchBuiltinTool(toolId: string) {
   return invoke<void>("launch_builtin_tool", { toolId });
+}
+
+/// The drives that are ready to be opened right now. Never cached: one can be
+/// plugged in or taken out while the launcher is running.
+export function listDrives() {
+  return invoke<DriveInfo[]>("list_drives");
+}
+
+/// Opens a drive's root in the file manager. The backend looks the id up against
+/// what the OS reports now, so a drive that has gone is an error.
+export function openDrive(driveId: string) {
+  return invoke<void>("open_drive", { driveId });
 }
 
 /// Whether the item's target is no longer on disk. Asked after a launch has

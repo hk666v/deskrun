@@ -13,6 +13,7 @@ use crate::{
         DiscoveryCandidateImport, DiscoveryScanOptions, Group, LaunchItem, Settings,
         UpdateItemPayload,
     },
+    platform::{self, DriveInfo},
     theme,
 };
 
@@ -306,14 +307,41 @@ pub async fn launch_builtin_tool(
 
     // A declined UAC prompt comes back as an error, so the window must stay put
     // to show it rather than hiding as if the tool had opened.
-    launcher::launch_builtin(&tool).map_err(|error| format!("{error:#}"))?;
+    launcher::launch_builtin(&app, &tool).map_err(|error| format!("{error:#}"))?;
+    close_after_launch(&app, state.inner())
+}
 
-    let close_on_launch = {
-        let storage = state.lock()?;
-        storage.settings().close_on_launch
-    };
+/// The drives that are ready to be opened right now. Asked again every time the
+/// view is shown: one can be plugged in or taken out while the launcher runs.
+#[tauri::command]
+pub async fn list_drives() -> Result<Vec<DriveInfo>, String> {
+    Ok(platform::list_drives())
+}
+
+/// Opens a drive's root in the file manager. The id is looked up against what
+/// the OS reports now, so a drive that has gone since the list was drawn is an
+/// error rather than a path the interface made up.
+#[tauri::command]
+pub async fn open_drive(
+    app: AppHandle,
+    state: State<'_, SharedState>,
+    drive_id: String,
+) -> Result<(), String> {
+    let drive = platform::list_drives()
+        .into_iter()
+        .find(|drive| drive.id == drive_id)
+        .ok_or_else(|| format!("unknown drive: {drive_id}"))?;
+
+    launcher::open_path(&app, &drive.path).map_err(|error| format!("{error:#}"))?;
+    close_after_launch(&app, state.inner())
+}
+
+/// Puts the window away after something has been opened, when the setting says
+/// so. Shared by the things that are not library items.
+fn close_after_launch(app: &AppHandle, state: &SharedState) -> Result<(), String> {
+    let close_on_launch = state.lock()?.settings().close_on_launch;
     if close_on_launch {
-        let _ = hotkey::hide_main_window(&app);
+        let _ = hotkey::hide_main_window(app);
     }
     Ok(())
 }

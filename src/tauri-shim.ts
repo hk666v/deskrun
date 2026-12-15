@@ -17,6 +17,7 @@ import {
   fixtureBootstrap,
   fixtureBuiltinTools,
   fixtureDiscoveryCandidates,
+  fixtureDrives,
   fixtureGroups,
   fixtureItems,
 } from "./dev-fixture";
@@ -307,9 +308,11 @@ if (import.meta.env.DEV && !window.__TAURI_INTERNALS__) {
       return [...fixtureItems];
     },
     list_builtin_tools: () => fixtureBuiltinTools,
+    list_drives: () => fixtureDrives,
     // Nothing can be opened from a browser tab, and an error here would train
     // the eye to ignore the real one.
     launch_builtin_tool: () => undefined,
+    open_drive: () => undefined,
     import_paths: () => fixtureItems,
     import_discovery_candidates: () => fixtureItems,
 

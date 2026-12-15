@@ -6,6 +6,7 @@
 
 pub mod desktop_entry;
 pub mod discovery;
+pub mod drives;
 pub mod icons;
 pub mod launcher;
 pub mod monitor;
@@ -19,6 +20,7 @@ use std::{
 use crate::models::LaunchItemKind;
 use crate::platform::PlatformInfo;
 
+pub use drives::list_drives;
 pub use icons::{resolve_item_icon_source, save_file_icon};
 pub use launcher::{elevate_target, is_executable_file, launch_command_line};
 pub use monitor::monitor_for_anchor;

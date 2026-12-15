@@ -1,6 +1,7 @@
 //! Windows desktop integration.
 
 pub mod discovery;
+pub mod drives;
 pub mod icons;
 pub mod launcher;
 pub mod monitor;
@@ -11,6 +12,7 @@ use std::{fs, path::Path};
 use crate::models::LaunchItemKind;
 use crate::platform::PlatformInfo;
 
+pub use drives::list_drives;
 pub use icons::save_file_icon;
 pub use launcher::{elevate_target, is_executable_file, launch_command_line};
 pub use monitor::monitor_for_anchor;

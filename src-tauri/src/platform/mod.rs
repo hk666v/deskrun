@@ -38,6 +38,28 @@ impl MonitorRect {
     }
 }
 
+/// One drive, or one mounted volume, that is ready to be opened right now.
+///
+/// The list is read again every time it is shown: a drive can be plugged in or
+/// taken out while the launcher is running, so there is nothing to cache.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DriveInfo {
+    /// How the interface names this drive when opening it: `D:` on Windows, the
+    /// mount point on Linux.
+    pub id: String,
+    /// The path handed to the file manager.
+    pub path: String,
+    /// The volume label, empty when the volume has none.
+    pub label: String,
+    /// `fixed`, `removable`, `network`, `optical` or `unknown`.
+    pub kind: String,
+    /// Free and total bytes, or `None` when they were not asked for. A network
+    /// share can take seconds to answer, so its size is left out.
+    pub free_bytes: Option<u64>,
+    pub total_bytes: Option<u64>,
+}
+
 /// Facts about the OS that the interface needs in order to stop hardcoding
 /// Windows-only assumptions.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -53,4 +75,57 @@ pub struct PlatformInfo {
     pub supports_backdrop: bool,
     /// Whether the window can be opened on the monitor under the pointer.
     pub supports_pointer_monitor: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    /// A host smoke test: whatever this machine has mounted, the list has to be
+    /// usable. A drive that is listed but cannot be opened is the one thing the
+    /// interface cannot recover from.
+    #[test]
+    fn every_listed_drive_is_ready_and_named_once() {
+        let drives = list_drives();
+        eprintln!(
+            "host drives: {}",
+            drives
+                .iter()
+                .map(|drive| format!("{}={} ({})", drive.id, drive.path, drive.kind))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        let mut ids = HashSet::new();
+
+        for drive in &drives {
+            assert!(!drive.id.trim().is_empty());
+            assert!(!drive.path.trim().is_empty());
+            assert!(
+                ids.insert(drive.id.clone()),
+                "duplicate drive id: {}",
+                drive.id
+            );
+            assert!(
+                std::path::Path::new(&drive.path).exists(),
+                "{} is not ready",
+                drive.path
+            );
+            if drive.kind == "network" {
+                assert!(drive.free_bytes.is_none() && drive.total_bytes.is_none());
+            }
+            if let (Some(free), Some(total)) = (drive.free_bytes, drive.total_bytes) {
+                assert!(free <= total, "{} reports more free than it has", drive.id);
+            }
+        }
+    }
+
+    #[test]
+    fn the_system_drive_is_always_there() {
+        let drives = list_drives();
+        #[cfg(windows)]
+        assert!(drives.iter().any(|drive| drive.id == "C:"));
+        #[cfg(target_os = "linux")]
+        assert!(drives.iter().any(|drive| drive.path == "/"));
+    }
 }

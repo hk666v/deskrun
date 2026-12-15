@@ -9,6 +9,7 @@ import type {
   BootstrapData,
   BuiltinTool,
   DiscoveryCandidate,
+  DriveInfo,
   Group,
   LaunchItem,
   LaunchItemKind,
@@ -252,6 +253,29 @@ export const fixtureBuiltinTools: BuiltinTool[] = [
   },
   { id: "notepad", name: "Notepad", command: "notepad", keepOpen: false, runAsAdmin: false },
   { id: "calc", name: "Calculator", command: "calc", keepOpen: false, runAsAdmin: false },
+];
+
+/// A few drives of the shapes the real listing returns: a system drive, a data
+/// drive, a removable one and a share with no size.
+export const fixtureDrives: DriveInfo[] = [
+  {
+    id: "C:",
+    path: "C:\\",
+    label: "系统",
+    kind: "fixed",
+    freeBytes: 120 * 1024 ** 3,
+    totalBytes: 476 * 1024 ** 3,
+  },
+  {
+    id: "D:",
+    path: "D:\\",
+    label: "数据",
+    kind: "fixed",
+    freeBytes: 931 * 1024 ** 3,
+    totalBytes: 1863 * 1024 ** 3,
+  },
+  { id: "E:", path: "E:\\", label: "U 盘", kind: "removable", freeBytes: 14 * 1024 ** 3, totalBytes: 29 * 1024 ** 3 },
+  { id: "Z:", path: "Z:\\", label: "共享", kind: "network", freeBytes: null, totalBytes: null },
 ];
 
 const DISCOVERY_NAMES = [

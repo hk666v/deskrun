@@ -19,7 +19,9 @@ import {
   launchItem,
   launchItemAsAdmin,
   listBuiltinTools,
+  listDrives,
   moveGroup,
+  openDrive,
   renameGroup,
   reorderItems,
   setSidebarCollapsed,
@@ -49,13 +51,14 @@ import { t } from "./lib/i18n";
 import { SYSTEM_VIEWS, TOOLS_VIEW_ID, isComputedView, isPanelView } from "./lib/views";
 import { revealItemLocation } from "./lib/location";
 import { needsLaunchPrompt } from "./lib/prompt";
-import { toolLabel } from "./lib/builtin-tools";
+import { driveLabel, toolLabel } from "./lib/builtin-tools";
 import { resolveTheme } from "./lib/theme";
 import type {
   BuiltinTool,
   BulkActionPayload,
   ConfigDirectoryInfo,
   CreateItemPayload,
+  DriveInfo,
   Group,
   LaunchItem,
   PlatformInfo,
@@ -226,6 +229,22 @@ function App() {
   /// Bumped whenever the keyboard has to go back to the tools panel.
   const [toolsFocusTick, setToolsFocusTick] = createSignal(0);
 
+  /// The drives that are ready right now. Unlike the tools, this is never
+  /// cached: one can be plugged in or taken out while the launcher is running,
+  /// so the list is read again every time the view is opened and every time the
+  /// window comes back.
+  const [drives, setDrives] = createSignal<DriveInfo[]>([]);
+
+  const refreshDrives = () => {
+    void listDrives()
+      .then(setDrives)
+      .catch((error: unknown) => {
+        // A list that cannot be read is an empty one; the tools are still there.
+        console.warn("deskrun: could not list the drives", error);
+        setDrives([]);
+      });
+  };
+
   const ensureBuiltinTools = () => {
     if (builtinTools().length > 0 || toolsLoading()) {
       return;
@@ -244,6 +263,7 @@ function App() {
   createEffect(() => {
     if (currentGroupId() === TOOLS_VIEW_ID) {
       ensureBuiltinTools();
+      refreshDrives();
     }
   });
 
@@ -468,11 +488,12 @@ function App() {
     discoveryCandidates,
   });
 
-  /// What the sidebar shows beside each view. The tools are not library items,
-  /// so nothing in the library can count them; their number is the list's own.
+  /// What the sidebar shows beside each view. The tools and the drives are not
+  /// library items, so nothing in the library can count them; their number is
+  /// the lists' own.
   const sidebarCounts = createMemo(() => {
     const counts = new Map(viewCounts());
-    counts.set(TOOLS_VIEW_ID, builtinTools().length);
+    counts.set(TOOLS_VIEW_ID, builtinTools().length + drives().length);
     return counts;
   });
 
@@ -480,6 +501,11 @@ function App() {
     run(async () => {
       await launchBuiltinTool(tool.id);
     }, t("tools.launchError", { name: toolLabel(tool) }));
+
+  const handleOpenDrive = (drive: DriveInfo) =>
+    run(async () => {
+      await openDrive(drive.id);
+    }, t("drives.openError", { name: driveLabel(drive) }));
 
   /// Queues the in-app delete confirm. Only the wording differs between asking
   /// for a delete and finding that there is nothing left to launch; the action
@@ -1143,9 +1169,11 @@ function App() {
     await register(async () => {
       const unlisten = await listen("deskrun://focus-search", () => {
         // Summoned again with the tools panel open: its own field takes the
-        // keyboard, and the launcher's search box has nothing to select.
+        // keyboard, and the launcher's search box has nothing to select. A drive
+        // may have been plugged in since the window went away.
         if (currentGroupId() === TOOLS_VIEW_ID) {
           focusHome();
+          refreshDrives();
         } else {
           searchInput?.focus();
           searchInput?.select();
@@ -1447,11 +1475,13 @@ function App() {
             >
               <BuiltinToolsPanel
                 tools={builtinTools()}
+                drives={drives()}
                 platform={platform()}
                 loading={toolsLoading()}
                 error={toolsError()}
                 focusTick={toolsFocusTick()}
                 onLaunch={openBuiltinTool}
+                onOpenDrive={handleOpenDrive}
                 onFocusSearch={focusSearch}
               />
             </Show>

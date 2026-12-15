@@ -131,6 +131,8 @@ fn run_app() -> Result<()> {
             commands::item_target_gone,
             commands::list_builtin_tools,
             commands::launch_builtin_tool,
+            commands::list_drives,
+            commands::open_drive,
             commands::duplicate_item,
             commands::toggle_favorite,
             commands::acknowledge_item,

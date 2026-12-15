@@ -4,7 +4,7 @@ use anyhow::{anyhow, Result};
 use tauri::AppHandle;
 use tauri_plugin_opener::OpenerExt;
 
-use crate::builtin_tools::BuiltinTool;
+use crate::builtin_tools::{BuiltinTool, ToolLaunch};
 use crate::models::{LaunchItem, LaunchItemKind, StepKind};
 
 /// Whether an item's target is no longer on disk.
@@ -97,17 +97,62 @@ pub fn launch(
 }
 
 /// Opens one of the built-in tools. They are not items: nothing is stored, so
-/// there is no working directory, no template to fill and no elevation beyond
-/// what the tool itself asks for.
-pub fn launch_builtin(tool: &BuiltinTool) -> Result<()> {
-    launch_command(
-        tool.command,
-        None,
-        None,
-        None,
-        tool.keep_open,
-        tool.run_as_admin,
-    )
+/// there is no working directory and no template to fill.
+///
+/// How a tool is started is the tool's own business. A windowed program is
+/// started directly, so no shell sits between the launcher and the tool: a
+/// `cmd /C` in between waits for the tool and leaves a console window standing
+/// for as long as it is open.
+pub fn launch_builtin(app: &AppHandle, tool: &BuiltinTool) -> Result<()> {
+    match tool.launch {
+        ToolLaunch::Uri { uri } => open_uri(app, uri),
+        ToolLaunch::Program { program, args } => {
+            if tool.run_as_admin {
+                let params = (!args.is_empty()).then(|| program_line(program, args));
+                crate::platform::elevate_target(program, params.as_deref(), None)
+            } else {
+                spawn_program(program, args)
+            }
+        }
+        // A shell line is for the console tools: this is the one path that opens
+        // a window the tool needs.
+        ToolLaunch::Shell { line } => {
+            launch_command(line, None, None, None, tool.keep_open, tool.run_as_admin)
+        }
+    }
+}
+
+/// Starts a program with its arguments and nothing in between.
+fn spawn_program(program: &str, args: &[&str]) -> Result<()> {
+    match Command::new(program).args(args).spawn() {
+        Ok(_) => Ok(()),
+        // A Store app is reached through an app execution alias, and Windows
+        // can refuse to start one this way while the shell still can. That is
+        // the one case the shell is kept for: the tool opening matters more
+        // than the window the shell would bring with it.
+        #[cfg(windows)]
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            launch_command(&program_line(program, args), None, None, None, false, false)
+        }
+        Err(error) => Err(anyhow!("failed to start {program}: {error}")),
+    }
+}
+
+/// The program and its arguments as one line, for the paths that hand a line to
+/// a shell or to `ShellExecuteW`.
+fn program_line(program: &str, args: &[&str]) -> String {
+    if args.is_empty() {
+        program.to_string()
+    } else {
+        format!("{program} {}", args.join(" "))
+    }
+}
+
+/// Hands a URI to the shell, the way the Start menu's own shortcuts do.
+fn open_uri(app: &AppHandle, uri: &str) -> Result<()> {
+    app.opener()
+        .open_url(uri, None::<&str>)
+        .map_err(|error| anyhow!("failed to open {uri}: {error}"))
 }
 
 /// Whether a target asks for a value before it can be launched.
@@ -255,6 +300,12 @@ fn shell_open(app: &AppHandle, target: &str) -> Result<()> {
     };
 
     opened.map_err(|error| anyhow!("failed to open {trimmed}: {error}"))
+}
+
+/// Hands a path or a URL to the shell: a drive root, a folder, a document.
+/// Nothing is launched directly and nothing is elevated.
+pub fn open_path(app: &AppHandle, target: &str) -> Result<()> {
+    shell_open(app, target)
 }
 
 /// Opens a link-kind target. The platform can intercept desktop entries or

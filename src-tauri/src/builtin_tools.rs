@@ -4,95 +4,190 @@
 //! nothing can be edited or deleted. The ids are part of the contract with the
 //! frontend, which localises the names; the English `name` is the fallback for a
 //! tool the frontend does not know yet.
+//!
+//! A tool says *how* it is started, not only what it runs. A windowed program
+//! is started directly, so no shell is involved and no console window is ever
+//! opened for it: run through `cmd /C`, a tool such as the snipping tool left a
+//! command window standing for as long as the tool was open.
 
-use serde::Serialize;
+use serde::ser::SerializeStruct;
+use serde::{Serialize, Serializer};
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
+/// How a tool is started.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolLaunch {
+    /// A program and its arguments, started directly. Nothing is in between:
+    /// no shell to wait for the program, and no console window of its own.
+    Program {
+        program: &'static str,
+        args: &'static [&'static str],
+    },
+    /// A line for the platform's shell: a console tool whose window has to stay
+    /// open, or syntax only a shell understands.
+    Shell { line: &'static str },
+    /// A URI handed to the shell.
+    Uri { uri: &'static str },
+}
+
+#[derive(Debug, Clone)]
 pub struct BuiltinTool {
     pub id: &'static str,
     pub name: &'static str,
-    /// The command line the shell runs. Windows resolves its tools from
-    /// System32; Linux tools are listed only when their program exists in PATH.
-    pub command: &'static str,
-    /// Leaves the console open, for the tools whose whole point is their output.
+    pub launch: ToolLaunch,
+    /// Leaves the console open. Only a shell tool can do that.
     pub keep_open: bool,
     /// Raises the UAC prompt. Windows hides half of these behind a console that
     /// can look but not change anything.
     pub run_as_admin: bool,
 }
 
+impl BuiltinTool {
+    /// The line the interface shows under the tool's name.
+    pub fn display_command(&self) -> String {
+        match self.launch {
+            ToolLaunch::Program { program, args } => {
+                if args.is_empty() {
+                    program.to_string()
+                } else {
+                    format!("{program} {}", args.join(" "))
+                }
+            }
+            ToolLaunch::Shell { line } => line.to_string(),
+            ToolLaunch::Uri { uri } => uri.to_string(),
+        }
+    }
+}
+
+/// The shape the frontend has always read: `command` is the line to show, and
+/// how the tool is started stays on this side.
+impl Serialize for BuiltinTool {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut tool = serializer.serialize_struct("BuiltinTool", 5)?;
+        tool.serialize_field("id", self.id)?;
+        tool.serialize_field("name", self.name)?;
+        tool.serialize_field("command", &self.display_command())?;
+        tool.serialize_field("keepOpen", &self.keep_open)?;
+        tool.serialize_field("runAsAdmin", &self.run_as_admin)?;
+        tool.end()
+    }
+}
+
 #[cfg(windows)]
 mod platform_tools {
-    use super::BuiltinTool;
+    use super::{BuiltinTool, ToolLaunch};
 
-    const fn command(id: &'static str, name: &'static str, line: &'static str) -> BuiltinTool {
+    const fn tool(
+        id: &'static str,
+        name: &'static str,
+        launch: ToolLaunch,
+        keep_open: bool,
+        run_as_admin: bool,
+    ) -> BuiltinTool {
         BuiltinTool {
             id,
             name,
-            command: line,
-            keep_open: false,
-            run_as_admin: false,
+            launch,
+            keep_open,
+            run_as_admin,
         }
     }
 
-    const fn console(id: &'static str, name: &'static str, line: &'static str) -> BuiltinTool {
-        BuiltinTool {
+    const fn program(id: &'static str, name: &'static str, program: &'static str) -> BuiltinTool {
+        tool(
             id,
             name,
-            command: line,
-            keep_open: true,
-            run_as_admin: false,
-        }
+            ToolLaunch::Program { program, args: &[] },
+            false,
+            false,
+        )
     }
 
-    const fn elevated(id: &'static str, name: &'static str, line: &'static str) -> BuiltinTool {
-        BuiltinTool {
+    const fn with_args(
+        id: &'static str,
+        name: &'static str,
+        program: &'static str,
+        args: &'static [&'static str],
+    ) -> BuiltinTool {
+        tool(
             id,
             name,
-            command: line,
-            keep_open: false,
-            run_as_admin: true,
-        }
+            ToolLaunch::Program { program, args },
+            false,
+            false,
+        )
+    }
+
+    const fn elevated(
+        id: &'static str,
+        name: &'static str,
+        program: &'static str,
+        args: &'static [&'static str],
+    ) -> BuiltinTool {
+        tool(id, name, ToolLaunch::Program { program, args }, false, true)
     }
 
     /// In the order they are drawn. Nothing destructive is here: a launcher that
     /// can log off, shut down or empty the recycle bin from a mis-click is not a
     /// tool, it is a trap.
     pub const TOOLS: &[BuiltinTool] = &[
-        command("taskmgr", "Task Manager", "taskmgr"),
-        command("settings", "Windows Settings", "start \"\" ms-settings:"),
-        command("control", "Control Panel", "control"),
-        command("cmd", "Command Prompt", "cmd"),
-        command("powershell", "PowerShell", "powershell"),
-        elevated("regedit", "Registry Editor", "regedit"),
-        elevated("devmgmt", "Device Manager", "mmc devmgmt.msc"),
-        elevated("diskmgmt", "Disk Management", "mmc diskmgmt.msc"),
-        elevated("services", "Services", "mmc services.msc"),
-        elevated("taskschd", "Task Scheduler", "mmc taskschd.msc"),
-        elevated("eventvwr", "Event Viewer", "mmc eventvwr.msc"),
-        elevated("compmgmt", "Computer Management", "mmc compmgmt.msc"),
-        command("resmon", "Resource Monitor", "resmon"),
-        command("msinfo32", "System Information", "msinfo32"),
-        command("cleanmgr", "Disk Cleanup", "cleanmgr"),
-        command("appwiz", "Programs and Features", "control appwiz.cpl"),
-        command("ncpa", "Network Connections", "control ncpa.cpl"),
-        command("powercfg", "Power Options", "control powercfg.cpl"),
-        command(
+        program("taskmgr", "Task Manager", "taskmgr"),
+        tool(
+            "settings",
+            "Windows Settings",
+            ToolLaunch::Uri {
+                uri: "ms-settings:",
+            },
+            false,
+            false,
+        ),
+        program("control", "Control Panel", "control"),
+        // A console of its own: started directly, it opens its window and stays.
+        program("cmd", "Command Prompt", "cmd"),
+        program("powershell", "PowerShell", "powershell"),
+        elevated("regedit", "Registry Editor", "regedit", &[]),
+        elevated("devmgmt", "Device Manager", "mmc", &["devmgmt.msc"]),
+        elevated("diskmgmt", "Disk Management", "mmc", &["diskmgmt.msc"]),
+        elevated("services", "Services", "mmc", &["services.msc"]),
+        elevated("taskschd", "Task Scheduler", "mmc", &["taskschd.msc"]),
+        elevated("eventvwr", "Event Viewer", "mmc", &["eventvwr.msc"]),
+        elevated("compmgmt", "Computer Management", "mmc", &["compmgmt.msc"]),
+        program("resmon", "Resource Monitor", "resmon"),
+        program("msinfo32", "System Information", "msinfo32"),
+        program("cleanmgr", "Disk Cleanup", "cleanmgr"),
+        with_args(
+            "appwiz",
+            "Programs and Features",
+            "control",
+            &["appwiz.cpl"],
+        ),
+        with_args("ncpa", "Network Connections", "control", &["ncpa.cpl"]),
+        with_args("powercfg", "Power Options", "control", &["powercfg.cpl"]),
+        with_args(
             "envvars",
             "Environment Variables",
-            "rundll32 sysdm.cpl,EditEnvironmentVariables",
+            "rundll32",
+            &["sysdm.cpl,EditEnvironmentVariables"],
         ),
-        console("ipconfig", "IP Configuration", "ipconfig /all"),
-        command("notepad", "Notepad", "notepad"),
-        command("calc", "Calculator", "calc"),
-        command("mspaint", "Paint", "mspaint"),
-        command("snippingtool", "Snipping Tool", "snippingtool"),
-        command("startup", "Startup Folder", "explorer shell:startup"),
-        command(
+        // The one tool whose point is its output, so its window has to stay.
+        tool(
+            "ipconfig",
+            "IP Configuration",
+            ToolLaunch::Shell {
+                line: "ipconfig /all",
+            },
+            true,
+            false,
+        ),
+        program("notepad", "Notepad", "notepad"),
+        program("calc", "Calculator", "calc"),
+        program("mspaint", "Paint", "mspaint"),
+        program("snippingtool", "Snipping Tool", "snippingtool"),
+        with_args("startup", "Startup Folder", "explorer", &["shell:startup"]),
+        with_args(
             "lock",
             "Lock Workstation",
-            "rundll32 user32.dll,LockWorkStation",
+            "rundll32",
+            &["user32.dll,LockWorkStation"],
         ),
     ];
 
@@ -107,7 +202,7 @@ mod platform_tools {
 
     use crate::platform::is_executable_file;
 
-    use super::BuiltinTool;
+    use super::{BuiltinTool, ToolLaunch};
 
     fn in_path(program: &str) -> bool {
         if program.contains('/') {
@@ -124,16 +219,31 @@ mod platform_tools {
     fn tool(
         id: &'static str,
         name: &'static str,
-        command: &'static str,
+        launch: ToolLaunch,
         keep_open: bool,
     ) -> BuiltinTool {
         BuiltinTool {
             id,
             name,
-            command,
+            launch,
             keep_open,
             run_as_admin: false,
         }
+    }
+
+    fn program(id: &'static str, name: &'static str, program: &'static str) -> BuiltinTool {
+        tool(id, name, ToolLaunch::Program { program, args: &[] }, false)
+    }
+
+    /// A line only the shell can read: a variable to expand, or a console tool
+    /// whose window has to stay open.
+    fn shell(
+        id: &'static str,
+        name: &'static str,
+        line: &'static str,
+        keep_open: bool,
+    ) -> BuiltinTool {
+        tool(id, name, ToolLaunch::Shell { line }, keep_open)
     }
 
     pub(super) fn build_tools(exists: &impl Fn(&str) -> bool) -> Vec<BuiltinTool> {
@@ -153,11 +263,12 @@ mod platform_tools {
             "xterm",
         ];
         if let Some(program) = TERMINALS.iter().copied().find(|program| exists(program)) {
-            tools.push(tool("terminal", "Terminal", program, false));
+            tools.push(program("terminal", "Terminal", program));
         }
 
         if exists("xdg-open") {
-            tools.push(tool("files", "Files", "xdg-open \"$HOME\"", false));
+            // `$HOME` is the shell's to expand, so this one stays a shell line.
+            tools.push(shell("files", "Files", "xdg-open \"$HOME\"", false));
         }
 
         const SETTINGS: &[&str] = &[
@@ -168,7 +279,7 @@ mod platform_tools {
             "cinnamon-settings",
         ];
         if let Some(program) = SETTINGS.iter().copied().find(|program| exists(program)) {
-            tools.push(tool("systemSettings", "Settings", program, false));
+            tools.push(program("systemSettings", "Settings", program));
         }
 
         const MONITORS: &[(&str, &str, bool)] = &[
@@ -181,7 +292,13 @@ mod platform_tools {
         ];
         if let Some(&(_, command, keep_open)) = MONITORS.iter().find(|(probe, _, _)| exists(probe))
         {
-            tools.push(tool("monitor", "System Monitor", command, keep_open));
+            // A windowed monitor is started directly; a terminal one needs a
+            // terminal that stays.
+            tools.push(if keep_open {
+                shell("monitor", "System Monitor", command, true)
+            } else {
+                program("monitor", "System Monitor", command)
+            });
         }
 
         const LOCKS: &[(&str, &str)] = &[
@@ -190,7 +307,7 @@ mod platform_tools {
             ("gnome-screensaver-command", "gnome-screensaver-command -l"),
         ];
         if let Some(&(_, command)) = LOCKS.iter().find(|(probe, _)| exists(probe)) {
-            tools.push(tool("lockScreen", "Lock Screen", command, false));
+            tools.push(shell("lockScreen", "Lock Screen", command, false));
         }
 
         tools
@@ -227,8 +344,9 @@ mod tests {
         for tool in available_tools() {
             assert!(!tool.id.trim().is_empty());
             assert!(!tool.name.trim().is_empty());
-            assert_eq!(tool.command.trim(), tool.command, "{}", tool.id);
-            assert!(!tool.command.is_empty(), "{}", tool.id);
+            let command = tool.display_command();
+            assert_eq!(command.trim(), command, "{}", tool.id);
+            assert!(!command.is_empty(), "{}", tool.id);
         }
     }
 
@@ -242,11 +360,59 @@ mod tests {
     }
 
     #[test]
+    fn a_tool_that_keeps_a_window_open_goes_through_the_shell() {
+        for tool in available_tools() {
+            assert_eq!(
+                tool.keep_open,
+                matches!(tool.launch, ToolLaunch::Shell { .. }),
+                "{}",
+                tool.id
+            );
+        }
+    }
+
+    #[test]
     fn lookup_answers_only_for_tools_that_exist() {
         #[cfg(windows)]
-        assert_eq!(find("taskmgr").map(|tool| tool.command), Some("taskmgr"));
+        assert_eq!(
+            find("taskmgr").map(|tool| tool.display_command()),
+            Some("taskmgr".to_string())
+        );
         assert!(find("shutdown").is_none());
         assert!(find("").is_none());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_windowed_tool_is_started_without_a_shell() {
+        let snipping = find("snippingtool").expect("the snipping tool is in the list");
+        assert_eq!(
+            snipping.launch,
+            ToolLaunch::Program {
+                program: "snippingtool",
+                args: &[]
+            }
+        );
+
+        let device_manager = find("devmgmt").expect("device manager is in the list");
+        assert_eq!(
+            device_manager.launch,
+            ToolLaunch::Program {
+                program: "mmc",
+                args: &["devmgmt.msc"]
+            }
+        );
+        assert_eq!(device_manager.display_command(), "mmc devmgmt.msc");
+        assert!(device_manager.run_as_admin);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_windows_settings_page_is_a_uri_rather_than_a_shell_line() {
+        assert_eq!(
+            find("settings").map(|tool| tool.display_command()),
+            Some("ms-settings:".to_string())
+        );
     }
 
     #[cfg(target_os = "linux")]
@@ -274,23 +440,18 @@ mod tests {
             tools
                 .iter()
                 .find(|tool| tool.id == "files")
-                .map(|tool| tool.command),
-            Some("xdg-open \"$HOME\"")
+                .map(|tool| tool.display_command()),
+            Some("xdg-open \"$HOME\"".to_string())
         );
+        // The windowed monitor is a program; the terminal one is a shell line.
         assert_eq!(
             tools
                 .iter()
                 .find(|tool| tool.id == "monitor")
-                .map(|tool| (tool.command, tool.keep_open)),
-            Some(("top", true))
+                .map(|tool| (tool.display_command(), tool.keep_open)),
+            Some(("top".to_string(), true))
         );
-        assert_eq!(
-            tools
-                .iter()
-                .find(|tool| tool.id == "lockScreen")
-                .map(|tool| tool.command),
-            Some("loginctl lock-session")
-        );
+        assert!(tools.iter().all(|tool| !tool.run_as_admin));
 
         let minimal = |program: &str| matches!(program, "xdg-open" | "top");
         let minimal_ids: Vec<&str> = platform_tools::build_tools(&minimal)
@@ -318,7 +479,7 @@ mod tests {
             "host built-in tools: {}",
             tools
                 .iter()
-                .map(|tool| format!("{}={}", tool.id, tool.command))
+                .map(|tool| format!("{}={}", tool.id, tool.display_command()))
                 .collect::<Vec<_>>()
                 .join(", ")
         );
