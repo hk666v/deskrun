@@ -24,20 +24,10 @@ pub enum StepKind {
     Command,
 }
 
-/// The kind a path names by its extension: an executable or a shortcut.
-/// The discovery scan and the drag-and-drop import both ask this, and each
-/// used to answer it with its own copy of the same match.
+/// The kind a path names for the platform: on Windows an executable or a
+/// shortcut, on Linux a `.desktop` entry or an executable file.
 pub fn kind_for_extension(path: &Path) -> Option<LaunchItemKind> {
-    match path
-        .extension()?
-        .to_string_lossy()
-        .to_ascii_lowercase()
-        .as_str()
-    {
-        "exe" => Some(LaunchItemKind::Exe),
-        "lnk" => Some(LaunchItemKind::Link),
-        _ => None,
-    }
+    crate::platform::classify_file(path)
 }
 
 /// One step of a scenario. A step is not a library item, so it carries only the
@@ -407,7 +397,7 @@ pub fn normalized_ui_scale(scale: f64) -> f64 {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            hotkey: "Alt+Space".to_string(),
+            hotkey: crate::platform::default_hotkey().to_string(),
             launch_on_startup: false,
             close_on_launch: true,
             theme_mode: "system".to_string(),
@@ -439,6 +429,8 @@ pub struct BootstrapData {
     pub groups: Vec<Group>,
     pub settings: Settings,
     pub config_directory: ConfigDirectoryInfo,
+    /// OS facts the interface needs to stop hardcoding Windows-only behaviour.
+    pub platform: crate::platform::PlatformInfo,
     /// A non-fatal problem from startup for the UI to surface, such as the global
     /// hotkey being unavailable. The app runs; the user just needs to know.
     pub startup_warning: Option<String>,

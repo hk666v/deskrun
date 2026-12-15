@@ -8,15 +8,7 @@ use crate::app_state::SharedState;
 use crate::models::{
     Settings, WindowSizeLimits, MAX_WINDOW_WIDTH, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH,
 };
-
-use windows::Win32::{
-    Foundation::{POINT, RECT},
-    Graphics::Gdi::{
-        GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST,
-        MONITOR_DEFAULTTONULL,
-    },
-    UI::WindowsAndMessaging::GetCursorPos,
-};
+use crate::platform::{monitor_for_anchor, MonitorRect};
 
 /// Installs `next` as the global hotkey, keeping `previous` live until the new
 /// binding is known to work. Registering before unregistering matters: if the
@@ -216,17 +208,6 @@ fn apply_window_size_constraints(
     Ok(())
 }
 
-/// The work area a window should be judged against: the monitor its anchor
-/// point names when that monitor still exists, and the one under the pointer
-/// otherwise. Three call sites used to spell this out separately, and each
-/// copy had drifted a little.
-fn monitor_for_anchor(anchor: Option<(i32, i32)>) -> Result<RECT> {
-    Ok(match anchor {
-        Some((x, y)) => monitor_rect_for_point(x, y)?.unwrap_or(current_monitor_rect()?),
-        None => current_monitor_rect()?,
-    })
-}
-
 fn place_window_for_display(
     _app: &AppHandle,
     window: &WebviewWindow,
@@ -244,7 +225,7 @@ fn place_window_for_display(
         settings.and_then(saved_window_position)
     };
 
-    let monitor = monitor_for_anchor(saved)?;
+    let monitor = monitor_for_anchor(window, saved)?;
     let limits = window_size_limits_for_rect(&monitor, window_scale(window));
     apply_window_size_constraints(window, limits.max_width, limits.max_height)?;
     clamp_window_size_to_monitor(window, &limits)?;
@@ -268,7 +249,7 @@ fn keep_window_visible(
         .ok()
         .map(|position| (position.x, position.y))
         .or_else(|| settings.and_then(saved_window_position));
-    let monitor = monitor_for_anchor(anchor)?;
+    let monitor = monitor_for_anchor(window, anchor)?;
     let limits = window_size_limits_for_rect(&monitor, window_scale(window));
     apply_window_size_constraints(window, limits.max_width, limits.max_height)?;
     clamp_window_size_to_monitor(window, &limits)?;
@@ -313,17 +294,17 @@ fn active_window_size_limits(app: &AppHandle, window: &WebviewWindow) -> Result<
         .ok()
         .map(|position| (position.x, position.y))
         .or_else(|| settings.as_ref().and_then(saved_window_position));
-    let monitor = monitor_for_anchor(anchor)?;
+    let monitor = monitor_for_anchor(window, anchor)?;
 
     Ok(window_size_limits_for_rect(&monitor, scale))
 }
 
 /// `monitor` is a work area in physical pixels; the result is in logical pixels.
-fn window_size_limits_for_rect(monitor: &RECT, scale: f64) -> WindowSizeLimits {
+fn window_size_limits_for_rect(monitor: &MonitorRect, scale: f64) -> WindowSizeLimits {
     let to_logical = |physical: i32| ((physical as f64 / scale).round() as u32).max(1);
 
-    let available_width = to_logical(monitor.right - monitor.left).max(MIN_WINDOW_WIDTH);
-    let available_height = to_logical(monitor.bottom - monitor.top).max(MIN_WINDOW_HEIGHT);
+    let available_width = to_logical(monitor.width()).max(MIN_WINDOW_WIDTH);
+    let available_height = to_logical(monitor.height()).max(MIN_WINDOW_HEIGHT);
 
     WindowSizeLimits {
         min_width: MIN_WINDOW_WIDTH,
@@ -353,14 +334,14 @@ fn clamp_window_size_to_monitor(window: &WebviewWindow, limits: &WindowSizeLimit
     Ok(())
 }
 
-fn center_position_in_rect(monitor: &RECT, size: tauri::PhysicalSize<u32>) -> (i32, i32) {
-    let x = monitor.left + ((monitor.right - monitor.left) - size.width as i32) / 2;
-    let y = monitor.top + ((monitor.bottom - monitor.top) - size.height as i32) / 2;
+fn center_position_in_rect(monitor: &MonitorRect, size: tauri::PhysicalSize<u32>) -> (i32, i32) {
+    let x = monitor.left + (monitor.width() - size.width as i32) / 2;
+    let y = monitor.top + (monitor.height() - size.height as i32) / 2;
     (x, y)
 }
 
 fn clamp_position_to_rect(
-    monitor: &RECT,
+    monitor: &MonitorRect,
     size: tauri::PhysicalSize<u32>,
     x: i32,
     y: i32,
@@ -370,50 +351,13 @@ fn clamp_position_to_rect(
     (x.clamp(monitor.left, max_x), y.clamp(monitor.top, max_y))
 }
 
-fn current_monitor_rect() -> Result<RECT> {
-    let mut point = POINT::default();
-    unsafe { GetCursorPos(&mut point)? };
-
-    let monitor = unsafe { MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST) };
-    if monitor.0.is_null() {
-        return Err(anyhow!("failed to resolve current monitor"));
-    }
-
-    monitor_rect(monitor)
-}
-
-fn monitor_rect_for_point(x: i32, y: i32) -> Result<Option<RECT>> {
-    // Null rather than nearest: a point that is on no monitor at all — a
-    // screen that has been unplugged — must not silently pick a neighbour.
-    let point = POINT { x, y };
-    let monitor = unsafe { MonitorFromPoint(point, MONITOR_DEFAULTTONULL) };
-    if monitor.0.is_null() {
-        return Ok(None);
-    }
-
-    Ok(Some(monitor_rect(monitor)?))
-}
-
-fn monitor_rect(monitor: windows::Win32::Graphics::Gdi::HMONITOR) -> Result<RECT> {
-    let mut monitor_info = MONITORINFO {
-        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
-        ..Default::default()
-    };
-    let monitor_ok = unsafe { GetMonitorInfoW(monitor, &mut monitor_info).as_bool() };
-    if !monitor_ok {
-        return Err(anyhow!("failed to query current monitor info"));
-    }
-
-    Ok(monitor_info.rcWork)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use tauri::PhysicalSize;
 
-    fn work_area(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
-        RECT {
+    fn work_area(left: i32, top: i32, right: i32, bottom: i32) -> MonitorRect {
+        MonitorRect {
             left,
             top,
             right,

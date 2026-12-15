@@ -218,6 +218,13 @@ export function fixtureBootstrap(
       defaultPath: "C:\\Users\\Administrator\\AppData\\Roaming\\com.deskrun.desktop",
       usingCustomPath: false,
     },
+    platform: {
+      os: "windows",
+      shell: "cmd.exe",
+      appExtensions: ["exe", "lnk"],
+      supportsBackdrop: true,
+      supportsPointerMonitor: true,
+    },
     startupWarning: null,
     untrustedItemIds: [],
   };

@@ -1,10 +1,11 @@
 import { For, Show, createMemo } from "solid-js";
-import type { DiscoveryCandidate, DiscoveryScanOptions } from "../types";
+import type { DiscoveryCandidate, DiscoveryScanOptions, PlatformInfo } from "../types";
 import { compactPath } from "../lib/paths";
 import { t } from "../lib/i18n";
 import { CheckBox } from "./CheckBox";
 
 interface DiscoveryPanelProps {
+  platform: PlatformInfo;
   busy: boolean;
   error: string;
   candidates: DiscoveryCandidate[];
@@ -46,6 +47,7 @@ export function DiscoveryPanel(props: DiscoveryPanelProps) {
   // Source is gone as a column: it was two near-empty cells taking the width the
   // path needed, and `match` already says how much to trust a row.
   const rowColumns = "grid-cols-[16px_minmax(0,1fr)_72px]";
+  const isLinux = () => props.platform.os === "linux";
 
   const filteredCandidates = createMemo(() => {
     const term = props.searchQuery.trim().toLowerCase();
@@ -101,7 +103,9 @@ export function DiscoveryPanel(props: DiscoveryPanelProps) {
 
   const emptyMessage = () => {
     if (props.candidates.length === 0) {
-      return t("discovery.emptyScan");
+      return isLinux()
+        ? t("discovery.emptyScanLinux")
+        : t("discovery.emptyScan");
     }
 
     const term = props.searchQuery.trim();
@@ -142,7 +146,9 @@ export function DiscoveryPanel(props: DiscoveryPanelProps) {
         {/* Plain toggles, not the accent: amber is reserved for selection and the
             one primary action, and three lit-up chips drowned out the button. */}
         <SourceChip
-          label={t("discovery.startMenu")}
+          label={
+            isLinux() ? t("discovery.applications") : t("discovery.startMenu")
+          }
           checked={props.scanOptions.startMenu}
           onChange={(checked) =>
             props.onSetScanOptions({ ...props.scanOptions, startMenu: checked })
@@ -155,13 +161,15 @@ export function DiscoveryPanel(props: DiscoveryPanelProps) {
             props.onSetScanOptions({ ...props.scanOptions, desktop: checked })
           }
         />
-        <SourceChip
-          label={t("discovery.registry")}
-          checked={props.scanOptions.registry}
-          onChange={(checked) =>
-            props.onSetScanOptions({ ...props.scanOptions, registry: checked })
-          }
-        />
+        <Show when={!isLinux()}>
+          <SourceChip
+            label={t("discovery.registry")}
+            checked={props.scanOptions.registry}
+            onChange={(checked) =>
+              props.onSetScanOptions({ ...props.scanOptions, registry: checked })
+            }
+          />
+        </Show>
 
         {/* Groups the row into three: what to scan, how to filter, and what is
             selected. Without the dividers those read as one long control strip. */}
@@ -269,7 +277,10 @@ export function DiscoveryPanel(props: DiscoveryPanelProps) {
                     </div>
                   </div>
 
-                  <ConfidenceMeta confidence={candidate.confidence} />
+                  <ConfidenceMeta
+                    confidence={candidate.confidence}
+                    platform={props.platform}
+                  />
                 </label>
               )}
             </For>
@@ -328,10 +339,14 @@ function ToggleChip(props: ChipProps) {
 
 interface ConfidenceMetaProps {
   confidence: DiscoveryCandidate["confidence"];
+  platform: PlatformInfo;
 }
 
 function ConfidenceMeta(props: ConfidenceMetaProps) {
-  const label = MATCH_LABEL[props.confidence];
+  const label =
+    props.platform.os === "linux" && props.confidence === "high"
+      ? { text: t("discovery.high"), hint: t("discovery.highHintLinux") }
+      : MATCH_LABEL[props.confidence];
   const tone =
     props.confidence === "high"
       ? "border-signal-line bg-signal-soft text-signal"

@@ -223,6 +223,7 @@ export const en = {
 
   "discovery.high": "shortcut",
   "discovery.highHint": "A shortcut Windows itself presents as a program.",
+  "discovery.highHintLinux": "An application entry installed for this desktop.",
   "discovery.medium": "declared",
   "discovery.mediumHint": "Taken from the app's own install information.",
   "discovery.low": "guessed",
@@ -230,6 +231,8 @@ export const en = {
     "No direct evidence — picked out of the install folder. Worth checking the path before importing.",
   "discovery.emptyScan":
     "Run a scan to look through Start Menu shortcuts, desktop shortcuts, and installed app registry entries, then import the ones you want.",
+  "discovery.emptyScanLinux":
+    "Run a scan to look through XDG application entries and desktop shortcuts, then import the ones you want.",
   "discovery.noMatch": "No discovered apps match “{query}”.",
   "discovery.allExisting":
     "Every discovered app is already in your library. Turn off “Hide existing” to see them.",
@@ -238,6 +241,7 @@ export const en = {
   "discovery.scan": "Scan apps",
   "discovery.importSelected": "Import selected ({count})",
   "discovery.startMenu": "Start Menu",
+  "discovery.applications": "Applications",
   "discovery.desktop": "Desktop",
   "discovery.registry": "Registry",
   "discovery.filterPlaceholder": "Filter discovered apps",
@@ -352,6 +356,7 @@ export const en = {
 
   "tools.title": "System tools",
   "tools.subtitle": "Windows tools DeskRun can open without adding anything",
+  "tools.subtitleLinux": "Linux tools DeskRun can open without adding anything",
   "tools.filterPlaceholder": "Filter tools",
   "tools.loading": "Loading tools…",
   "tools.noMatch": "No tool matches “{query}”",
@@ -384,6 +389,11 @@ export const en = {
   "tools.snippingtool": "Snipping Tool",
   "tools.startup": "Startup Folder",
   "tools.lock": "Lock Workstation",
+  "tools.terminal": "Terminal",
+  "tools.files": "Files",
+  "tools.systemSettings": "Settings",
+  "tools.monitor": "System Monitor",
+  "tools.lockScreen": "Lock Screen",
 
   "view.allItems": "All",
   "view.favorites": "Favorites",
@@ -613,6 +623,7 @@ const zh: Record<I18nKey, string> = {
 
   "discovery.high": "快捷方式",
   "discovery.highHint": "Windows 本身作为程序呈现的快捷方式。",
+  "discovery.highHintLinux": "为当前桌面安装的应用条目。",
   "discovery.medium": "已声明",
   "discovery.mediumHint": "取自应用自身的安装信息。",
   "discovery.low": "推测",
@@ -620,6 +631,8 @@ const zh: Record<I18nKey, string> = {
     "没有直接证据——从安装目录中挑选。导入前值得核对路径。",
   "discovery.emptyScan":
     "运行扫描以查找开始菜单快捷方式、桌面快捷方式以及已安装应用的注册表项，然后导入你需要的项目。",
+  "discovery.emptyScanLinux":
+    "运行扫描以查找 XDG 应用条目和桌面快捷方式，然后导入你需要的项目。",
   "discovery.noMatch": "没有与“{query}”匹配的发现应用。",
   "discovery.allExisting":
     "所有发现的应用都已存在于你的库中。关闭“隐藏已存在”即可查看。",
@@ -628,6 +641,7 @@ const zh: Record<I18nKey, string> = {
   "discovery.scan": "扫描应用",
   "discovery.importSelected": "导入所选 ({count})",
   "discovery.startMenu": "开始菜单",
+  "discovery.applications": "应用",
   "discovery.desktop": "桌面",
   "discovery.registry": "注册表",
   "discovery.filterPlaceholder": "筛选发现的应用",
@@ -735,6 +749,7 @@ const zh: Record<I18nKey, string> = {
   "query.webSearched": "已搜索“{query}”",
   "tools.title": "系统工具",
   "tools.subtitle": "无需添加即可打开的 Windows 工具",
+  "tools.subtitleLinux": "无需添加即可打开的 Linux 工具",
   "tools.filterPlaceholder": "筛选工具",
   "tools.loading": "正在加载工具…",
   "tools.noMatch": "没有匹配“{query}”的工具",
@@ -767,6 +782,11 @@ const zh: Record<I18nKey, string> = {
   "tools.snippingtool": "截图工具",
   "tools.startup": "启动文件夹",
   "tools.lock": "锁定工作站",
+  "tools.terminal": "终端",
+  "tools.files": "文件",
+  "tools.systemSettings": "设置",
+  "tools.monitor": "系统监视器",
+  "tools.lockScreen": "锁定屏幕",
 
   "view.allItems": "全部",
   "view.favorites": "收藏",

@@ -1,5 +1,5 @@
 import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
-import type { LaunchItem } from "../types";
+import type { LaunchItem, PlatformInfo } from "../types";
 import { buildCommandPreview } from "../lib/command-preview";
 import { compactPath } from "../lib/paths";
 import { splitOnMatch } from "../lib/highlight";
@@ -28,6 +28,7 @@ const KIND_TINT: Record<LaunchItem["kind"], string> = {
 
 interface ItemCardProps {
   item: LaunchItem;
+  platform: PlatformInfo;
   layout: "grid" | "list";
   active: boolean;
   /// Picked out for a bulk action. Selection is a different thing from the
@@ -121,7 +122,7 @@ export function ItemCard(props: ItemCardProps) {
       return props.item.target;
     }
 
-    return buildCommandPreview(props.item);
+    return buildCommandPreview(props.item, props.platform);
   };
 
   const notePreview = () => props.item.note?.replace(/\s+/g, " ").trim() ?? "";

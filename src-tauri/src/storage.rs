@@ -242,6 +242,7 @@ impl StorageState {
             groups: self.sorted_groups(),
             settings: self.settings.clone(),
             config_directory: self.config_directory_info(),
+            platform: crate::platform::platform_info(),
             startup_warning: self.load_warning.clone(),
             untrusted_item_ids: self.items_data.untrusted_item_ids.clone(),
         }
@@ -1571,23 +1572,11 @@ fn canonical_binding(value: &str) -> String {
     parts.join("+")
 }
 
-/// The key an item's target is deduplicated under.
-///
-/// Resolved through the filesystem when the target is there, so `C:\Apps\Foo.exe`,
-/// `C:\apps\.\foo.exe`, a path reached through a junction and one carrying the
-/// `\\?\` prefix are all the same item — and the Unicode lower case means a
-/// non-ASCII name is not treated as two names. A target that is not on disk
-/// keeps its lexical form, because a scan legitimately lists files that are
-/// already gone.
+/// The key an item's target is deduplicated under. The platform decides how
+/// paths are canonicalised: Windows folds case and separators, Linux preserves
+/// both while resolving dot segments and symlinks.
 pub fn item_target_key(target: &str) -> String {
-    let trimmed = target.trim();
-    let resolved = fs::canonicalize(trimmed).ok();
-    let raw = resolved
-        .as_deref()
-        .and_then(|path| path.to_str())
-        .unwrap_or(trimmed);
-    let without_prefix = raw.strip_prefix(r"\\?\").unwrap_or(raw);
-    without_prefix.replace('/', "\\").to_lowercase()
+    crate::platform::target_key(target)
 }
 
 /// The imported items that must not run unheard: anything that hands a line to
@@ -1774,6 +1763,15 @@ mod tests {
         dir
     }
 
+    #[cfg(unix)]
+    fn make_executable(path: &Path) {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[cfg(windows)]
+    fn make_executable(_path: &Path) {}
+
     #[test]
     fn write_then_read_round_trips() {
         let dir = scratch_dir("round-trip");
@@ -1842,6 +1840,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    #[cfg(windows)]
     #[test]
     fn item_target_key_ignores_case_and_separator_style() {
         assert_eq!(
@@ -1850,6 +1849,7 @@ mod tests {
         );
     }
 
+    #[cfg(windows)]
     #[test]
     fn item_target_key_resolves_a_path_that_is_there() {
         let dir = scratch_dir("target-key");
@@ -1865,12 +1865,28 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    #[cfg(windows)]
     #[test]
     fn item_target_key_folds_non_ascii_case() {
         assert_eq!(
             item_target_key("C:\\Apps\\ÄÖÜ.EXE"),
             item_target_key("c:\\apps\\äöü.exe")
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn item_target_key_resolves_dot_segments_but_preserves_case() {
+        let dir = scratch_dir("target-key");
+        let file = dir.join("Foo");
+        fs::write(&file, b"#!/bin/sh\n").unwrap();
+
+        let literal = item_target_key(&file.to_string_lossy());
+        let roundabout = item_target_key(&dir.join(".").join("Foo").to_string_lossy());
+        assert_eq!(literal, roundabout);
+        assert_ne!(literal, item_target_key(&dir.join("foo").to_string_lossy()));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     /// A config written before icons and ordering were tracked has none of those
@@ -1966,6 +1982,7 @@ mod tests {
         storage.items_data.items = vec![item("a", "Alpha", 0)];
         let file = dir.join("Bravo.exe");
         fs::write(&file, b"x").unwrap();
+        make_executable(&file);
 
         let drafts = storage
             .plan_import_paths(&[
@@ -1995,6 +2012,8 @@ mod tests {
         let second = dir.join("Bravo.exe");
         fs::write(&first, b"x").unwrap();
         fs::write(&second, b"x").unwrap();
+        make_executable(&first);
+        make_executable(&second);
 
         let drafts = storage
             .plan_import_paths(&[
@@ -2103,7 +2122,7 @@ mod tests {
         assert!(storage.set_select_next_key("Ctrl+S".to_string()).is_err());
         assert!(storage.set_select_next_key("Ctrl+O".to_string()).is_err());
         assert!(storage
-            .set_select_next_key("Alt+Space".to_string())
+            .set_select_next_key(storage.settings().hotkey.clone())
             .is_err());
         // A refused key leaves the stored one alone.
         assert_eq!(storage.settings().select_next_key, "PageDown");
@@ -2243,6 +2262,7 @@ mod tests {
         );
     }
 
+    #[cfg(windows)]
     #[test]
     fn detect_item_kind_reads_the_extension() {
         assert_eq!(
@@ -2256,12 +2276,30 @@ mod tests {
         assert_eq!(detect_item_kind(Path::new("C:\\apps\\notes.txt")), None);
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn detect_item_kind_reads_desktop_and_executable_files() {
+        let dir = scratch_dir("detect-kind");
+        let desktop = dir.join("tool.desktop");
+        let runnable = dir.join("tool");
+        let plain = dir.join("notes.txt");
+        fs::write(&desktop, b"[Desktop Entry]\nType=Application\n").unwrap();
+        fs::write(&runnable, b"#!/bin/sh\n").unwrap();
+        fs::write(&plain, b"plain text").unwrap();
+        make_executable(&runnable);
+
+        assert_eq!(detect_item_kind(&desktop), Some(LaunchItemKind::Link));
+        assert_eq!(detect_item_kind(&runnable), Some(LaunchItemKind::Exe));
+        assert_eq!(detect_item_kind(&plain), None);
+        assert_eq!(detect_item_kind(&dir), Some(LaunchItemKind::Folder));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn default_name_comes_from_the_file_stem() {
-        assert_eq!(
-            default_name_for_path(Path::new("C:\\apps\\Foo Bar.exe")),
-            "Foo Bar"
-        );
+        let path = Path::new("apps").join("Foo Bar.exe");
+        assert_eq!(default_name_for_path(&path), "Foo Bar");
     }
 
     #[test]

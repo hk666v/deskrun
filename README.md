@@ -1,6 +1,6 @@
 # DeskRun
 
-**`Alt+Space` 呼出，打字，回车。** Windows 11 上的启动器：手不用离开键盘，桌面上的任何东西两步就能叫出来。
+**`Alt+Space` 呼出，打字，回车。** Windows 11 与 Linux 桌面上的启动器：手不用离开键盘，桌面上的任何东西两步就能叫出来（Linux 默认热键为 `Ctrl+Alt+Space`）。
 
 ![DeskRun 主界面：左侧是分组栏，右侧是搜索与结果](docs/images/deskrun-list-view.webp)
 
@@ -257,13 +257,15 @@ DeskRun 可以把当前的本地配置导出成一个独立文件夹，其中包
 - `SolidJS`
 - `Vite`
 - `Tailwind CSS`
-- 通过 `windows` crate 调用 Windows API
+- Windows：通过 `windows` / `winreg` crate 调用 Windows API
+- Linux：XDG `.desktop` 解析、图标主题与 `pkexec`/`xdg-terminal-exec` 集成
 
 ## 支持平台
 
 - Windows 11
+- Linux 桌面：X11 会话为完整目标；Wayland 会话提供核心启动器能力，并通过桌面快捷键调用 `deskrun --toggle` 作为全局热键回退
 
-本项目目前仅面向 Windows 桌面。
+Linux 打包产物包括 `.deb`、`.rpm` 和 `.AppImage`，实现与验证记录见 [`docs/linux-port-phase-4.md`](docs/linux-port-phase-4.md)。
 
 ## 快速开始
 
@@ -380,7 +382,27 @@ npm run tauri build
 
 打包好的 Windows 产物输出到 `src-tauri/target/release/bundle`——`msi/` 下是 `.msi`，`nsis/` 下是 NSIS 安装器。免安装的可执行文件在 `src-tauri/target/release/deskrun.exe`。
 
-推送 `v*` 标签（例如 `v0.2.0`）会触发 `.github/workflows/release.yml`，在 GitHub Actions 的 Windows 机器上构建安装包并创建对应的 Release。
+### Linux 构建
+
+Ubuntu/Debian 上先安装 Tauri 的 Linux 依赖：
+
+```bash
+sudo apt-get install -y \
+  build-essential curl wget file \
+  libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
+  librsvg2-dev libxdo-dev libssl-dev patchelf
+```
+
+然后构建 Linux 安装包：
+
+```bash
+npm install
+npm run tauri build -- --bundles deb,rpm,appimage
+```
+
+产物输出到 `src-tauri/target/release/bundle` 的 `deb/`、`rpm/`、`appimage/` 目录。`.deb` / `.rpm` 会自动声明 WebKitGTK 等运行依赖；AppImage 仍需要目标系统提供 WebKitGTK 4.1。GNOME 上托盘图标依赖 AppIndicator 扩展（Ubuntu 默认启用）。
+
+推送 `v*` 标签（例如 `v0.2.0`）会触发 `.github/workflows/release.yml`，在 Windows 和 Ubuntu 22.04 runner 上构建安装包并创建对应的 Release（Windows：`.msi` / NSIS `.exe`；Linux：`.deb` / `.rpm` / `.AppImage`）。
 
 ### 代码检查
 
@@ -397,9 +419,7 @@ npm run lint:rust
 ```
 
 `npm run build` 本身只跑 Vite，**不做类型检查**——上面第一条才是。`npm run test` 会先做类型检查再跑
-Rust 单元测试，`npm run lint:rust` 用 clippy 并把警告视为错误。三项都已在 CI 里把关（见
-`.github/workflows/ci.yml`），此外 CI 还会检查版本号在 `Cargo.toml`、`tauri.conf.json`、
-`package.json` 三处是否一致。
+Rust 单元测试，`npm run lint:rust` 用 clippy 并把警告视为错误。这些检查由 `.github/workflows/ci.yml` 在 Windows 和 Ubuntu 22.04 两个平台上把关；Linux job 还会构建二进制并在 `xvfb-run` 下做 `--toggle` 窗口冒烟测试。
 
 ### 清理构建产物
 
@@ -446,7 +466,7 @@ DeskRun v1 有意保持小而专注。
 已包含：
 
 - 手动的启动项管理
-- Windows 11 桌面 UI
+- Windows 11 与 Linux 桌面 UI（X11 完整功能；Wayland 核心启动器功能）
 - 单窗口的启动器工作流
 - 纯本地存储
 
@@ -456,7 +476,7 @@ DeskRun v1 有意保持小而专注。
 - 插件系统
 - 云同步
 - PowerShell 命令模式
-- 跨平台支持
+- macOS 支持
 
 ## 项目结构
 

@@ -44,7 +44,7 @@ pub fn launch(
     match item.kind {
         LaunchItemKind::Exe => {
             if elevate {
-                elevate_target(&item.target, None, item.working_dir.as_deref())
+                crate::platform::elevate_target(&item.target, None, item.working_dir.as_deref())
             } else {
                 launch_executable(&item.target)
             }
@@ -54,9 +54,12 @@ pub fn launch(
             let target = fill_template(&item.target, answer, Template::Url)?;
             shell_open(app, &target)
         }
-        LaunchItemKind::Link | LaunchItemKind::Folder => {
+        LaunchItemKind::Link => {
+            launch_link(app, &item.target, elevate, item.working_dir.as_deref())
+        }
+        LaunchItemKind::Folder => {
             if elevate {
-                elevate_target(&item.target, None, item.working_dir.as_deref())
+                crate::platform::elevate_target(&item.target, None, item.working_dir.as_deref())
             } else {
                 shell_open(app, &item.target)
             }
@@ -176,15 +179,16 @@ fn launch_scenario(app: &AppHandle, item: &LaunchItem, elevate: bool, answer: &s
         let result = match step.kind {
             StepKind::Exe => {
                 if elevate {
-                    elevate_target(&target, None, item.working_dir.as_deref())
+                    crate::platform::elevate_target(&target, None, item.working_dir.as_deref())
                 } else {
                     launch_executable(&target)
                 }
             }
             StepKind::Url => shell_open(app, &target),
-            StepKind::Link | StepKind::Folder => {
+            StepKind::Link => launch_link(app, &target, elevate, item.working_dir.as_deref()),
+            StepKind::Folder => {
                 if elevate {
-                    elevate_target(&target, None, item.working_dir.as_deref())
+                    crate::platform::elevate_target(&target, None, item.working_dir.as_deref())
                 } else {
                     shell_open(app, &target)
                 }
@@ -234,10 +238,7 @@ fn shell_open(app: &AppHandle, target: &str) -> Result<()> {
         return Err(anyhow!("target is empty"));
     }
 
-    let is_executable = Path::new(trimmed)
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("exe"));
+    let is_executable = crate::platform::is_executable_file(Path::new(trimmed));
     if is_executable {
         return launch_executable(trimmed);
     }
@@ -256,6 +257,24 @@ fn shell_open(app: &AppHandle, target: &str) -> Result<()> {
     opened.map_err(|error| anyhow!("failed to open {trimmed}: {error}"))
 }
 
+/// Opens a link-kind target. The platform can intercept desktop entries or
+/// Windows shortcuts before falling back to the shared opener path.
+fn launch_link(
+    app: &AppHandle,
+    target: &str,
+    elevate: bool,
+    working_dir: Option<&str>,
+) -> Result<()> {
+    if let Some(result) = crate::platform::launch_link_override(target, elevate) {
+        return result;
+    }
+    if elevate {
+        crate::platform::elevate_target(target, None, working_dir)
+    } else {
+        shell_open(app, target)
+    }
+}
+
 fn launch_command(
     command: &str,
     fixed_args: Option<&str>,
@@ -269,89 +288,7 @@ fn launch_command(
         return Err(anyhow!("command cannot be empty"));
     }
 
-    let switch = if keep_open { "/K" } else { "/C" };
-    let line = format!("{switch} {final_command}");
-
-    if elevate {
-        // Elevation is only available through the shell, which also means cmd
-        // receives the line verbatim rather than through std's quoting.
-        return elevate_target("cmd.exe", Some(&line), working_dir);
-    }
-
-    let mut process = Command::new("cmd.exe");
-    append_command_line(&mut process, &line);
-
-    if let Some(directory) = working_dir.filter(|value| !value.trim().is_empty()) {
-        process.current_dir(directory);
-    }
-
-    process
-        .spawn()
-        .map(|_| ())
-        .map_err(|error| anyhow!("failed to launch command {final_command}: {error}"))
-}
-
-/// Launches through the shell's `runas` verb, which is what raises the UAC
-/// prompt. There is no other way to elevate a process that already exists.
-fn elevate_target(target: &str, params: Option<&str>, working_dir: Option<&str>) -> Result<()> {
-    use windows::core::{HSTRING, PCWSTR};
-    use windows::Win32::UI::Shell::ShellExecuteW;
-    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-
-    let operation = HSTRING::from("runas");
-    let file = HSTRING::from(target);
-    let parameters = params.map(HSTRING::from);
-    let directory = working_dir
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(HSTRING::from);
-
-    let result = unsafe {
-        ShellExecuteW(
-            None,
-            PCWSTR(operation.as_ptr()),
-            PCWSTR(file.as_ptr()),
-            parameters
-                .as_ref()
-                .map_or(PCWSTR::null(), |value| PCWSTR(value.as_ptr())),
-            directory
-                .as_ref()
-                .map_or(PCWSTR::null(), |value| PCWSTR(value.as_ptr())),
-            SW_SHOWNORMAL,
-        )
-    };
-
-    // Values up to and including 32 are error codes, not a real instance handle.
-    let code = result.0 as isize;
-    if code <= 32 {
-        return Err(anyhow!("{}", describe_shell_error(code, target)));
-    }
-
-    Ok(())
-}
-
-/// `ShellExecuteW` reports failure as a small integer rather than setting a last
-/// error, so the useful ones have to be translated by hand.
-fn describe_shell_error(code: isize, target: &str) -> String {
-    let reason = match code {
-        2 => "the file was not found",
-        3 => "the path was not found",
-        5 => "elevation was declined, or permission was refused",
-        26 => "the file could not be shared",
-        27 | 31 => "no program is associated with this file type",
-        32 => "a required library is missing",
-        _ => "the shell refused to start it",
-    };
-    format!("could not run {target} as administrator: {reason}")
-}
-
-/// `cmd.exe` parses its command line with its own rules, not the
-/// `CommandLineToArgvW` ones std applies when it quotes an argument for you.
-/// Passing the line through verbatim is what cmd actually expects; going through
-/// `args()` mangled anything containing quotes or a trailing backslash.
-fn append_command_line(process: &mut Command, line: &str) {
-    use std::os::windows::process::CommandExt;
-    process.raw_arg(line);
+    crate::platform::launch_command_line(&final_command, working_dir, keep_open, elevate)
 }
 
 fn compose_command(
@@ -464,18 +401,6 @@ mod tests {
     fn is_probable_url_rejects_windows_paths() {
         assert!(!is_probable_url("C:\\Program Files\\app.exe"));
         assert!(!is_probable_url("https:/missing-a-slash"));
-    }
-
-    #[test]
-    fn shell_error_codes_become_readable_messages() {
-        // 5 is what the user gets for declining the UAC prompt, which is the one
-        // they will actually see.
-        let message = describe_shell_error(5, "C:\\Tools\\sniffer.exe");
-        assert!(message.contains("declined"));
-        assert!(message.contains("sniffer.exe"));
-
-        assert!(describe_shell_error(2, "x.exe").contains("not found"));
-        assert!(describe_shell_error(99, "x.exe").contains("refused"));
     }
 
     #[test]

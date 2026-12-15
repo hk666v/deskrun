@@ -1,5 +1,5 @@
 import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
-import type { BuiltinTool } from "../types";
+import type { BuiltinTool, PlatformInfo } from "../types";
 import {
   arrowStep,
   filterTools,
@@ -11,6 +11,7 @@ import { t } from "../lib/i18n";
 
 interface BuiltinToolsPanelProps {
   tools: BuiltinTool[];
+  platform: PlatformInfo;
   loading: boolean;
   error: string;
   /// A counter the app bumps when the keyboard has to come back here: the window
@@ -22,7 +23,7 @@ interface BuiltinToolsPanelProps {
   onFocusSearch: () => void;
 }
 
-/// The Windows tools the launcher can open on its own.
+/// The platform tools the launcher can open on its own.
 ///
 /// Its own list, its own filter and its own keys: the launcher's search field
 /// has nothing to search while this view is open, so the panel takes the
@@ -82,7 +83,11 @@ export function BuiltinToolsPanel(props: BuiltinToolsPanelProps) {
     <div class="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-panel bg-surface p-3 inner-highlight">
       <div class="flex shrink-0 items-baseline justify-between gap-3 px-1">
         <h2 class="text-title font-semibold text-fg">{t("tools.title")}</h2>
-        <p class="min-w-0 truncate text-meta text-fg-subtle">{t("tools.subtitle")}</p>
+        <p class="min-w-0 truncate text-meta text-fg-subtle">
+          {props.platform.os === "linux"
+            ? t("tools.subtitleLinux")
+            : t("tools.subtitle")}
+        </p>
       </div>
 
       <input

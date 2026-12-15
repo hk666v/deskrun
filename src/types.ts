@@ -90,6 +90,20 @@ export interface ConfigDirectoryInfo {
   usingCustomPath: boolean;
 }
 
+/// OS facts supplied by the backend so the interface does not have to assume
+/// Windows-only paths, shells, or extensions.
+export interface PlatformInfo {
+  os: "windows" | "linux";
+  /** Shell name shown in command previews, e.g. `cmd.exe` or `bash`. */
+  shell: string;
+  /** Extensions offered by the app picker, without a leading dot. */
+  appExtensions: string[];
+  /** Whether the OS can paint a backdrop behind a transparent window. */
+  supportsBackdrop: boolean;
+  /** Whether the window can be opened on the monitor under the pointer. */
+  supportsPointerMonitor: boolean;
+}
+
 /// One of the Windows tools the launcher can open without the user adding
 /// anything. Nothing about it is stored or editable.
 export interface BuiltinTool {
@@ -125,6 +139,8 @@ export interface BootstrapData {
   groups: Group[];
   settings: Settings;
   configDirectory: ConfigDirectoryInfo;
+  /** OS facts used to drive platform-specific labels, filters, and capabilities. */
+  platform: PlatformInfo;
   /** A non-fatal startup problem to surface, such as the hotkey being taken. */
   startupWarning: string | null;
   /**

@@ -6,9 +6,9 @@
 //! clears that backdrop, and answers whether one is possible at all.
 
 use tauri::{AppHandle, Manager};
-use winreg::{enums::HKEY_CURRENT_USER, enums::HKEY_LOCAL_MACHINE, RegKey};
 
 use crate::models::{normalized_theme, DEFAULT_THEME};
+use crate::platform;
 
 /// The one theme whose look depends on an OS backdrop.
 const FLUENT: &str = "fluent";
@@ -16,43 +16,16 @@ const FLUENT: &str = "fluent";
 /// The one light theme the interface ships.
 const LIGHT: &str = "light";
 
-/// Whether a backdrop can be painted behind the window. Mica is Windows 11
-/// only; on Windows 10 the theme keeps its own opaque base instead of
-/// rendering as glass over nothing.
+/// Whether a backdrop can be painted behind the window. The OS decides: Mica
+/// is Windows 11 only, and Linux has no equivalent backdrop here.
 pub fn backdrop_supported() -> bool {
-    windows_11()
+    platform::backdrop_supported()
 }
 
-fn windows_11() -> bool {
-    let Ok(key) = RegKey::predef(HKEY_LOCAL_MACHINE)
-        .open_subkey(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion")
-    else {
-        return false;
-    };
-    let Ok(build) = key.get_value::<String, _>("CurrentBuild") else {
-        return false;
-    };
-
-    // Windows 11 starts at build 22000; Windows 10 stops at 19045.
-    build
-        .trim()
-        .parse::<u32>()
-        .map(|build| build >= 22000)
-        .unwrap_or(false)
-}
-
-/// Whether Windows is in light mode for apps. The value is missing on builds
-/// that predate the dark app mode, where everything was light.
+/// Whether the system is in light mode for apps. On Linux the interface
+/// follows the webview's `prefers-color-scheme` media query after startup.
 pub fn system_prefers_light() -> bool {
-    let Ok(key) = RegKey::predef(HKEY_CURRENT_USER)
-        .open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")
-    else {
-        return true;
-    };
-
-    key.get_value::<u32, _>("AppsUseLightTheme")
-        .map(|value| value != 0)
-        .unwrap_or(true)
+    platform::system_prefers_light()
 }
 
 /// The theme on screen. Following the system puts the light theme up while
@@ -103,9 +76,7 @@ pub fn apply_backdrop(app: &AppHandle, theme: &str) -> bool {
         return false;
     }
 
-    use tauri::window::{Effect, EffectsBuilder};
-    let _ = window.set_effects(EffectsBuilder::new().effect(Effect::MicaDark).build());
-    true
+    platform::apply_fluent_backdrop(&window)
 }
 
 #[cfg(test)]

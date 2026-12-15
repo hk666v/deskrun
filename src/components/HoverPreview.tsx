@@ -2,7 +2,7 @@ import { For, Show } from "solid-js";
 import { buildCommandPreview } from "../lib/command-preview";
 import { t } from "../lib/i18n";
 import type { HoverPreviewDisplay } from "../hooks/useOverlays";
-import type { LaunchItem } from "../types";
+import type { LaunchItem, PlatformInfo } from "../types";
 
 /// The short tag the cards use for an item whose icon is missing, repeated here
 /// so the preview's header matches what the row it describes showed.
@@ -34,7 +34,10 @@ function previewKindLabel(kind: LaunchItem["kind"]) {
 /// The panel that describes the row the pointer is resting on. It is drawn from
 /// the display `useOverlays` works out, and it never takes the pointer — the
 /// row underneath has to stay hoverable while the panel is up.
-export function HoverPreview(props: { preview: HoverPreviewDisplay }) {
+export function HoverPreview(props: {
+  preview: HoverPreviewDisplay;
+  platform: PlatformInfo;
+}) {
   return (
     <div
       class="overlay-glass pointer-events-none fixed z-float animate-pop-in overflow-hidden rounded-panel"
@@ -63,7 +66,7 @@ export function HoverPreview(props: { preview: HoverPreviewDisplay }) {
           <div class="min-w-0 rounded-sharp bg-inset/60 px-2.5 py-2">
             <div class="text-micro text-fg-subtle">{t("preview.command")}</div>
             <div class="mt-1 font-mono text-data break-all whitespace-pre-wrap text-fg-muted">
-              {buildCommandPreview(props.preview.item)}
+              {buildCommandPreview(props.preview.item, props.platform)}
             </div>
           </div>
         </Show>

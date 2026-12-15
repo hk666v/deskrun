@@ -6,6 +6,7 @@ mod hotkey;
 mod icons;
 mod launcher;
 mod models;
+mod platform;
 mod storage;
 mod theme;
 mod tray;
@@ -27,8 +28,12 @@ fn run_app() -> Result<()> {
     tauri::Builder::default()
         // Registered first so a second launch hands off to the running instance
         // instead of fighting it for the global hotkey and then dying.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            let _ = hotkey::show_main_window(app);
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if requests_toggle(args.iter().map(String::as_str)) {
+                let _ = hotkey::toggle_main_window(app);
+            } else {
+                let _ = hotkey::show_main_window(app);
+            }
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
@@ -46,6 +51,7 @@ fn run_app() -> Result<()> {
                 .build(),
         )
         .setup(|app| {
+            let start_with_toggle = requests_toggle(std::env::args().skip(1));
             let state = app_state::AppState::new(app.handle())?;
 
             let (hotkey, window_width, window_height, theme, follow_system_theme) = {
@@ -80,6 +86,16 @@ fn run_app() -> Result<()> {
 
             app.manage(state);
             tray::setup(app)?;
+
+            // `deskrun --toggle` is the reliable Wayland fallback for a desktop
+            // shortcut: when this process is the first instance, start by showing
+            // the window instead of waiting hidden. A second invocation with the
+            // same flag goes through the single-instance callback above.
+            if start_with_toggle {
+                if let Err(error) = hotkey::show_main_window(app.handle()) {
+                    eprintln!("deskrun: could not show the window on startup: {error}");
+                }
+            }
 
             Ok(())
         })
@@ -150,15 +166,32 @@ fn run_app() -> Result<()> {
     Ok(())
 }
 
-/// A `windows_subsystem = "windows"` binary has no console, so an error escaping
-/// `run` would look to the user like "double-clicked and nothing happened".
 fn report_startup_failure(error: &anyhow::Error) {
-    use windows::core::HSTRING;
-    use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
+    platform::report_startup_failure(error);
+}
 
-    let text = HSTRING::from(format!("{error:#}"));
-    let caption = HSTRING::from("DeskRun failed to start");
-    unsafe {
-        MessageBoxW(None, &text, &caption, MB_OK | MB_ICONERROR);
+/// Whether a command line asked the launcher to toggle its window. Used both
+/// for the first instance (`deskrun --toggle`) and for the hand-off arguments
+/// delivered to an already-running instance.
+fn requests_toggle<I, S>(args: I) -> bool
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    args.into_iter()
+        .any(|argument| argument.as_ref() == "--toggle")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn toggle_flag_is_matched_exactly() {
+        assert!(requests_toggle(["deskrun", "--toggle"]));
+        assert!(requests_toggle(["--toggle"]));
+        assert!(!requests_toggle(["deskrun"]));
+        assert!(!requests_toggle(["deskrun", "--toggle-extra"]));
+        assert!(!requests_toggle(std::iter::empty::<&str>()));
     }
 }

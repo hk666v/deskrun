@@ -287,10 +287,10 @@ pub async fn launch_item_as_admin(
     blocking(move || run_item(&app, &shared, &item_id, true, runtime_args.as_deref())).await
 }
 
-/// The Windows tools the launcher can open without the user adding anything.
+/// The platform tools the launcher can open without the user adding anything.
 #[tauri::command]
 pub async fn list_builtin_tools() -> Result<Vec<BuiltinTool>, String> {
-    Ok(builtin_tools::TOOLS.to_vec())
+    Ok(builtin_tools::available_tools())
 }
 
 /// Opens one of the built-in tools. An unknown id is refused rather than
@@ -306,7 +306,7 @@ pub async fn launch_builtin_tool(
 
     // A declined UAC prompt comes back as an error, so the window must stay put
     // to show it rather than hiding as if the tool had opened.
-    launcher::launch_builtin(tool).map_err(|error| format!("{error:#}"))?;
+    launcher::launch_builtin(&tool).map_err(|error| format!("{error:#}"))?;
 
     let close_on_launch = {
         let storage = state.lock()?;
@@ -807,6 +807,7 @@ fn icon_mime(path: &Path) -> &'static str {
         .as_deref()
     {
         Some("jpg" | "jpeg") => "image/jpeg",
+        Some("svg") => "image/svg+xml",
         Some("ico") => "image/x-icon",
         Some("bmp") => "image/bmp",
         Some("webp") => "image/webp",

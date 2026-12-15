@@ -1,6 +1,6 @@
 [package]
 name = "deskrun"
-version = "0.3.0"
+version = "0.4.0"
 description = "DeskRun is a polished Windows launcher built with Tauri."
 authors = ["OpenAI"]
 edition = "2021"
@@ -33,6 +33,8 @@ tauri-plugin-opener = "2"
 tauri-plugin-single-instance = "2"
 uuid = { version = "1", features = ["serde", "v4"] }
 walkdir = "2"
+
+[target.'cfg(windows)'.dependencies]
 windows = { version = "0.61", features = [
   "Win32_Foundation",
   "Win32_Graphics_Gdi",
@@ -41,3 +43,6 @@ windows = { version = "0.61", features = [
   "Win32_UI_WindowsAndMessaging",
 ] }
 winreg = "0.55"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+freedesktop-desktop-entry = { version = "0.8.4", default-features = false }

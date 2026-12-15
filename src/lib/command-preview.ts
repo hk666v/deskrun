@@ -1,6 +1,9 @@
-import type { LaunchItem } from "../types";
+import type { LaunchItem, PlatformInfo } from "../types";
 
-export function buildCommandPreview(item: LaunchItem) {
+export function buildCommandPreview(
+  item: LaunchItem,
+  platform?: Pick<PlatformInfo, "os" | "shell">,
+) {
   if (item.kind !== "command") {
     return item.target;
   }
@@ -16,6 +19,11 @@ export function buildCommandPreview(item: LaunchItem) {
   }
 
   const payload = segments.filter((value) => value.trim().length > 0).join(" ");
+  const shell = platform?.shell.trim() || "cmd.exe";
+  if (platform && (platform.os === "linux" || shell !== "cmd.exe")) {
+    return `${shell} -lc ${payload}`.trim();
+  }
+
   const mode = item.keepOpen ? "/K" : "/C";
   return `cmd.exe ${mode} ${payload}`.trim();
 }

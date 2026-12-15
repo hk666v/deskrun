@@ -12,9 +12,18 @@ permissions:
 
 jobs:
   release:
-    # Windows because the only supported target is Windows 11 and the backend
-    # calls the Win32 API directly.
-    runs-on: windows-latest
+    name: ${{ matrix.label }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: Windows
+            os: windows-latest
+            bundle_args: ""
+          - label: Linux
+            os: ubuntu-22.04
+            bundle_args: "--bundles deb,rpm,appimage"
+    runs-on: ${{ matrix.os }}
 
     steps:
       - uses: actions/checkout@v4
@@ -30,11 +39,32 @@ jobs:
           node-version: 20
           cache: npm
 
+      - name: Install Linux bundle dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential \
+            curl \
+            desktop-file-utils \
+            file \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libssl-dev \
+            libwebkit2gtk-4.1-dev \
+            libxdo-dev \
+            patchelf \
+            rpm \
+            wget
+
       - name: Install frontend dependencies
         run: npm ci
 
-      # `tauri-action` runs `npm run tauri build`, then uploads the MSI and NSIS
-      # installers to the release named by the tag. The version comes from
+      - name: Versions agree
+        run: npm run check:versions
+
+      # `tauri-action` runs `npm run tauri build`, then uploads the platform
+      # bundles to the release named by the tag. The version comes from
       # tauri.conf.json, so the tag and the three version files must agree.
       - name: Build and publish
         uses: tauri-apps/tauri-action@v0
@@ -43,6 +73,11 @@ jobs:
         with:
           tagName: v__VERSION__
           releaseName: "DeskRun v__VERSION__"
-          releaseBody: "See the assets below for the Windows installers."
+          releaseBody: |
+            Desktop launchers for Windows and Linux.
+
+            - Windows: `.msi` and NSIS `.exe`
+            - Linux: `.deb`, `.rpm`, and `.AppImage`
           releaseDraft: false
           prerelease: false
+          args: ${{ matrix.bundle_args }}

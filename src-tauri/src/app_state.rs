@@ -44,8 +44,8 @@ impl AppState {
     }
 
     /// Records a non-fatal problem from startup so the UI can surface it. The
-    /// main case is the global hotkey being owned by another program: the app
-    /// runs fine, but `Alt+Space` does nothing and the user deserves to know why.
+    /// main case is the global hotkey being unavailable because another
+    /// program owns it: the app runs fine, but the user deserves to know why.
     pub fn set_startup_warning(&self, message: String) {
         if let Ok(mut slot) = self.startup_warning.lock() {
             *slot = Some(message);

@@ -58,6 +58,7 @@ import type {
   CreateItemPayload,
   Group,
   LaunchItem,
+  PlatformInfo,
   Settings,
 } from "./types";
 import { useDiscovery } from "./hooks/useDiscovery";
@@ -96,6 +97,15 @@ const DEFAULT_CONFIG_DIRECTORY: ConfigDirectoryInfo = {
   currentPath: "",
   defaultPath: "",
   usingCustomPath: false,
+};
+
+/// Used only until bootstrap answers, matching the browser fixture defaults.
+const DEFAULT_PLATFORM: PlatformInfo = {
+  os: "windows",
+  shell: "cmd.exe",
+  appExtensions: ["exe", "lnk"],
+  supportsBackdrop: true,
+  supportsPointerMonitor: true,
 };
 
 /// The "no group" choice in the bulk move picker. A generated group id can
@@ -173,6 +183,7 @@ function App() {
   const [items, setItems] = createSignal<LaunchItem[]>([]);
   const [groups, setGroups] = createSignal<Group[]>([]);
   const [settings, setSettings] = createSignal<Settings>(DEFAULT_SETTINGS);
+  const [platform, setPlatform] = createSignal<PlatformInfo>(DEFAULT_PLATFORM);
   const [configDirectory, setConfigDirectoryInfo] =
     createSignal<ConfigDirectoryInfo>(DEFAULT_CONFIG_DIRECTORY);
   const [query, setQuery] = createSignal("");
@@ -351,6 +362,7 @@ function App() {
     setItems(data.items);
     setGroups(data.groups);
     setSettings(data.settings);
+    setPlatform(data.platform);
     setConfigDirectoryInfo(data.configDirectory);
     setStartupWarning(data.startupWarning ?? "");
     setUntrustedItemIds(data.untrustedItemIds ?? []);
@@ -362,6 +374,7 @@ function App() {
   /// settings, which is all it can have touched.
   const applySettingsResponse = (data: Awaited<ReturnType<typeof getBootstrapData>>) => {
     setSettings(data.settings);
+    setPlatform(data.platform);
     setConfigDirectoryInfo(data.configDirectory);
     setStartupWarning(data.startupWarning ?? "");
     setUntrustedItemIds(data.untrustedItemIds ?? []);
@@ -603,10 +616,14 @@ function App() {
 
   const handlePickApp = async () => {
     await run(async () => {
+      const extensions = platform().appExtensions;
       const result = await withNativeDialog(() =>
         open({
           multiple: true,
-          filters: [{ name: t("app.appsFilter"), extensions: ["exe", "lnk"] }],
+          filters:
+            extensions.length > 0
+              ? [{ name: t("app.appsFilter"), extensions }]
+              : undefined,
         }),
       );
 
@@ -807,7 +824,7 @@ function App() {
       return;
     }
 
-    await copyText(buildCommandPreview(item));
+    await copyText(buildCommandPreview(item, platform()));
     notify(t("app.commandCopied"));
   };
 
@@ -1373,6 +1390,7 @@ function App() {
             fallback={
               <ItemGrid
                 items={visibleItems()}
+                platform={platform()}
                 viewMode={settings().displayMode}
                 activeItemId={selectedItemId()}
                 selectedIds={selectedIds()}
@@ -1409,6 +1427,7 @@ function App() {
               when={currentGroupId() === TOOLS_VIEW_ID}
               fallback={
                 <DiscoveryPanel
+                  platform={platform()}
                   busy={discoveryBusy()}
                   error={discoveryError()}
                   candidates={discoveryCandidates()}
@@ -1428,6 +1447,7 @@ function App() {
             >
               <BuiltinToolsPanel
                 tools={builtinTools()}
+                platform={platform()}
                 loading={toolsLoading()}
                 error={toolsError()}
                 focusTick={toolsFocusTick()}
@@ -1440,7 +1460,9 @@ function App() {
       </div>
 
       <Show when={hoverPreviewDisplay()}>
-        {(preview) => <HoverPreview preview={preview()} />}
+        {(preview) => (
+          <HoverPreview preview={preview()} platform={platform()} />
+        )}
       </Show>
 
       <ItemContextMenu

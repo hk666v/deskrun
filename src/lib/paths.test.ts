@@ -42,4 +42,16 @@ describe("compactPath", () => {
   it("needs more than the tail to be worth collapsing", () => {
     expect(compactPath("C:\\a\\b\\c.exe")).toBe("C:\\a\\b\\c.exe");
   });
+
+  it("collapses long POSIX paths while keeping the tail", () => {
+    expect(
+      compactPath(
+        "/home/user/.local/share/applications/org.gnome.Settings.desktop",
+      ),
+    ).toBe("/.../applications/org.gnome.Settings.desktop");
+    expect(compactPath("/opt/app/bin/tool")).toBe("/opt/app/bin/tool");
+    expect(compactPath("/a/b/c/d/e/f/g/h.desktop", 20)).toBe(
+      "/.../g/h.desktop",
+    );
+  });
 });

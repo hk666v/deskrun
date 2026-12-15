@@ -1,5 +1,5 @@
 import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
-import type { LaunchItem } from "../types";
+import type { LaunchItem, PlatformInfo } from "../types";
 import type { QueryAction } from "../lib/query-actions";
 import { groupItems, type ItemSectionId } from "../lib/item-order";
 import { t } from "../lib/i18n";
@@ -7,6 +7,7 @@ import { ItemCard } from "./ItemCard";
 
 interface ItemGridProps {
   items: LaunchItem[];
+  platform: PlatformInfo;
   viewMode: "grid" | "list";
   activeItemId: string | null;
   /// The items picked out for a bulk action.
@@ -86,6 +87,7 @@ export function ItemGrid(props: ItemGridProps) {
   const renderItem = (item: LaunchItem, index: number, subdued = false) => (
     <ItemCard
       item={item}
+      platform={props.platform}
       index={index}
       layout={props.viewMode}
       active={item.id === props.activeItemId}
