@@ -262,8 +262,14 @@ mod platform_tools {
             "xfce4-terminal",
             "xterm",
         ];
-        if let Some(program) = TERMINALS.iter().copied().find(|program| exists(program)) {
-            tools.push(program("terminal", "Terminal", program));
+        // `found`, not `program`: the constructor of that name has to stay
+        // visible inside this block.
+        if let Some(found) = TERMINALS
+            .iter()
+            .copied()
+            .find(|candidate| exists(candidate))
+        {
+            tools.push(program("terminal", "Terminal", found));
         }
 
         if exists("xdg-open") {
@@ -278,8 +284,8 @@ mod platform_tools {
             "xfce4-settings-manager",
             "cinnamon-settings",
         ];
-        if let Some(program) = SETTINGS.iter().copied().find(|program| exists(program)) {
-            tools.push(program("systemSettings", "Settings", program));
+        if let Some(found) = SETTINGS.iter().copied().find(|candidate| exists(candidate)) {
+            tools.push(program("systemSettings", "Settings", found));
         }
 
         const MONITORS: &[(&str, &str, bool)] = &[
