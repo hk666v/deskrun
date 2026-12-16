@@ -7,7 +7,6 @@ import {
   filterRows,
   formatBytes,
   gridColumnCount,
-  isFirstColumn,
   steppedHighlight,
   type PanelKeyFacts,
 } from "./builtin-tools";
@@ -224,9 +223,17 @@ describe("decidePanelKey", () => {
     });
   });
 
-  it("leaves for the column on a left arrow from the first column", () => {
+  it("leaves for the column only at the very start of the list", () => {
     expect(decidePanelKey(facts({ key: "ArrowLeft", highlight: 0 }))).toEqual({ type: "leave" });
-    expect(decidePanelKey(facts({ key: "ArrowLeft", highlight: 3 }))).toEqual({ type: "leave" });
+    // From the start of a later row, left steps back to the previous row's
+    // last item (Files before Settings on a two-column grid) instead of
+    // leaving the panel for the column.
+    expect(
+      decidePanelKey(facts({ key: "ArrowLeft", columns: 2, highlight: 4 })),
+    ).toEqual({
+      type: "move",
+      delta: -1,
+    });
     // Not from anywhere else, whatever the filter holds.
     expect(decidePanelKey(facts({ key: "ArrowLeft", highlight: 1 }))).toEqual({
       type: "move",
@@ -241,22 +248,6 @@ describe("decidePanelKey", () => {
   it("ignores a key that is not its own", () => {
     expect(decidePanelKey(facts({ key: "a" }))).toEqual({ type: "ignore" });
     expect(decidePanelKey(facts({ key: "F5" }))).toEqual({ type: "ignore" });
-  });
-});
-
-describe("isFirstColumn", () => {
-  it("is the leftmost column of each row", () => {
-    expect(isFirstColumn(0, 3)).toBe(true);
-    expect(isFirstColumn(3, 3)).toBe(true);
-    expect(isFirstColumn(6, 3)).toBe(true);
-    expect(isFirstColumn(1, 3)).toBe(false);
-    expect(isFirstColumn(5, 3)).toBe(false);
-  });
-
-  it("reads a grid that is not laid out as a single column, where every row is the first", () => {
-    expect(isFirstColumn(0, 0)).toBe(true);
-    expect(isFirstColumn(2, Number.NaN)).toBe(true);
-    expect(isFirstColumn(2, 1)).toBe(true);
   });
 });
 

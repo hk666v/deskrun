@@ -173,9 +173,10 @@ export function decidePanelKey(facts: PanelKeyFacts): PanelKeyAction {
     if (caretOwnsKey(facts.caret, direction)) {
       return { type: "ignore" };
     }
-    // Nothing to the left of the first column, so left leaves for the column —
-    // the way it does from the results pane.
-    if (direction === "left" && isFirstColumn(facts.highlight, facts.columns)) {
+    // Left only leaves for the column at the very start of the list. At the
+    // start of a later row it steps back to the last item of the row above —
+    // the mirror of what right already does when it reaches a row's end.
+    if (direction === "left" && facts.highlight <= 0) {
       return { type: "leave" };
     }
     return { type: "move", delta: direction === "left" ? -1 : 1 };
@@ -183,12 +184,6 @@ export function decidePanelKey(facts: PanelKeyFacts): PanelKeyAction {
 
   const step = arrowStep(facts.key, facts.columns);
   return step === null ? { type: "ignore" } : { type: "move", delta: step };
-}
-
-/// Whether the highlight sits in the leftmost column.
-export function isFirstColumn(highlight: number, columns: number): boolean {
-  const row = Math.max(1, Math.trunc(columns) || 1);
-  return highlight % row === 0;
 }
 
 /// How far an arrow key moves through a grid of `columns` columns: left and
