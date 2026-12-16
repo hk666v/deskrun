@@ -7,6 +7,7 @@
 pub mod desktop_entry;
 pub mod discovery;
 pub mod drives;
+pub mod gnome_shortcut;
 pub mod icons;
 pub mod launcher;
 pub mod monitor;
@@ -100,11 +101,38 @@ pub fn target_key(target: &str) -> String {
 /// Native Wayland deliberately withholds both, so the capability is reported as
 /// unavailable whenever the session is Wayland (including Xwayland sessions).
 pub fn supports_pointer_monitor() -> bool {
+    !is_wayland_session()
+}
+
+fn is_wayland_session() -> bool {
     let wayland_session = env::var("XDG_SESSION_TYPE")
         .map(|value| value.eq_ignore_ascii_case("wayland"))
         .unwrap_or(false);
     let wayland_display = env::var_os("WAYLAND_DISPLAY").is_some();
-    !(wayland_session || wayland_display)
+    wayland_session || wayland_display
+}
+
+pub fn is_gnome_desktop() -> bool {
+    env::var("XDG_CURRENT_DESKTOP")
+        .map(|value| value.to_ascii_lowercase().contains("gnome"))
+        .unwrap_or(false)
+}
+
+/// GNOME on Wayland cannot receive X11 key grabs, so its global shortcut has to
+/// be a GNOME custom keybinding that runs `deskrun --toggle`.
+pub fn uses_gnome_custom_shortcuts() -> bool {
+    let session_type = env::var("XDG_SESSION_TYPE").ok();
+    let wayland_display = env::var_os("WAYLAND_DISPLAY").is_some();
+    let desktop = env::var("XDG_CURRENT_DESKTOP").ok();
+    gnome_shortcut::is_gnome_wayland(session_type.as_deref(), wayland_display, desktop.as_deref())
+}
+
+pub fn register_gnome_shortcut(shortcut: &str) -> anyhow::Result<()> {
+    gnome_shortcut::register(shortcut)
+}
+
+pub fn unregister_gnome_shortcut() {
+    let _ = gnome_shortcut::unregister();
 }
 
 pub fn report_startup_failure(error: &anyhow::Error) {

@@ -263,7 +263,7 @@ DeskRun 可以把当前的本地配置导出成一个独立文件夹，其中包
 ## 支持平台
 
 - Windows 11
-- Linux 桌面：X11 会话为完整目标；Wayland 会话提供核心启动器能力，并通过桌面快捷键调用 `deskrun --toggle` 作为全局热键回退
+- Linux 桌面：X11 会话为完整目标；GNOME Wayland 会自动写入 GNOME 自定义快捷键来呼出窗口，其他 Wayland 会话可通过桌面快捷键调用 `deskrun --toggle` 作为回退
 
 Linux 打包产物包括 `.deb`、`.rpm` 和 `.AppImage`，实现与验证记录见 [`docs/linux-port-phase-4.md`](docs/linux-port-phase-4.md)。
 
@@ -466,7 +466,7 @@ DeskRun v1 有意保持小而专注。
 已包含：
 
 - 手动的启动项管理
-- Windows 11 与 Linux 桌面 UI（X11 完整功能；Wayland 核心启动器功能）
+- Windows 11 与 Linux 桌面 UI（X11 与 GNOME Wayland 全局热键；其他 Wayland 会话提供核心启动器功能）
 - 单窗口的启动器工作流
 - 纯本地存储
 

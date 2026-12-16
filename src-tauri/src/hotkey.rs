@@ -15,6 +15,23 @@ use crate::platform::{monitor_for_anchor, MonitorRect};
 /// new combination is rejected, the old one is still there and the launcher
 /// stays reachable.
 pub fn register_hotkey(app: &AppHandle, previous: Option<&str>, next: &str) -> Result<()> {
+    // GNOME on Wayland never sees X11 key grabs, so the plugin would report a
+    // successful registration that can never fire. Claim a GNOME custom
+    // keybinding instead: it runs `deskrun --toggle`, which the single-instance
+    // hand-off turns into the same show/hide toggle.
+    #[cfg(target_os = "linux")]
+    {
+        if crate::platform::uses_gnome_custom_shortcuts() {
+            return crate::platform::register_gnome_shortcut(next);
+        }
+        // A profile that moved from GNOME Wayland back to an X11 session still
+        // has the old custom keybinding stored; left in place it would toggle
+        // the window a second time right after the X11 grab did.
+        if previous.is_none() && crate::platform::is_gnome_desktop() {
+            crate::platform::unregister_gnome_shortcut();
+        }
+    }
+
     if previous == Some(next) {
         return Ok(());
     }
