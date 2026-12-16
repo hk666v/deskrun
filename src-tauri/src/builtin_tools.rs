@@ -26,6 +26,7 @@ pub enum ToolLaunch {
     /// open, or syntax only a shell understands.
     Shell { line: &'static str },
     /// A URI handed to the shell.
+    #[cfg_attr(not(windows), allow(dead_code))]
     Uri { uri: &'static str },
 }
 
@@ -368,9 +369,10 @@ mod tests {
     #[test]
     fn a_tool_that_keeps_a_window_open_goes_through_the_shell() {
         for tool in available_tools() {
-            assert_eq!(
-                tool.keep_open,
-                matches!(tool.launch, ToolLaunch::Shell { .. }),
+            // A shell line can also close by itself (files, locks); only a tool
+            // that keeps its window open is required to be a shell line.
+            assert!(
+                !tool.keep_open || matches!(tool.launch, ToolLaunch::Shell { .. }),
                 "{}",
                 tool.id
             );
